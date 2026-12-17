@@ -10,6 +10,12 @@ const authRoutes = require('./routes/auth.routes');
 const userRoutes = require('./routes/user.routes');
 const projectRoutes = require('./routes/project.routes');
 const taskRoutes = require('./routes/task.routes');
+const bugRoutes = require('./routes/bug.routes');
+const reviewRoutes = require('./routes/review.routes');
+const releaseRoutes = require('./routes/release.routes');
+const commentRoutes = require('./routes/comment.routes');
+const activityLogRoutes = require('./routes/activityLog.routes');
+const analyticsRoutes = require('./routes/analytics.routes');
 
 const app = express();
 
@@ -34,6 +40,12 @@ app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/projects', projectRoutes);
 app.use('/api/tasks', taskRoutes);
+app.use('/api/bugs', bugRoutes);
+app.use('/api/reviews', reviewRoutes);
+app.use('/api/releases', releaseRoutes);
+app.use('/api/comments', commentRoutes);
+app.use('/api/activity-logs', activityLogRoutes);
+app.use('/api/analytics', analyticsRoutes);
 
 app.use(notFound);
 app.use(errorHandler);
