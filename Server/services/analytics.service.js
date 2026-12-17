@@ -13,10 +13,6 @@ function httpError(statusCode, message) {
   return error;
 }
 
-function idsEqual(left, right) {
-  return Boolean(left && right && String(left._id || left) === String(right._id || right));
-}
-
 function clampScore(value) {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
@@ -47,10 +43,7 @@ async function getAccessibleProjects(currentUser) {
     .sort({ createdAt: -1 });
 }
 
-/**
- * Computes the Delivery Health Score (DHS), sub-score breakdown, and metrics for a single project.
- */
-async function calculateProjectDHS(projectId) {
+async function computeProjectAnalyticsInternal(projectId) {
   const now = new Date();
   const [tasks, bugs, reviews] = await Promise.all([
     Task.find({ projectId }).select('status dueDate'),
@@ -159,27 +152,28 @@ async function calculateProjectDHS(projectId) {
       overdueTasks,
       tasksByStatus,
       totalBugs,
-      openBugs,
       openCriticalBugs,
       openHighBugs,
       reopenedBugs,
       bugsBySeverity,
       avgTurnaroundHours,
-      pendingReviews,
+      pendingReviews
+    },
+    internal: {
+      openBugs,
       completedReviewsCount: completedReviews.length,
       turnaroundSum
     }
   };
 }
 
-function stripInternalMetrics(metrics) {
-  const {
-    completedReviewsCount: _completedReviewsCount,
-    turnaroundSum: _turnaroundSum,
-    openBugs: _openBugs,
-    ...publicMetrics
-  } = metrics;
-  return publicMetrics;
+/**
+ * Computes the Delivery Health Score (DHS), sub-score breakdown, and metrics for a single project.
+ */
+async function calculateProjectDHS(projectId) {
+  const { dhs, healthBand, insufficientData, breakdown, metrics } =
+    await computeProjectAnalyticsInternal(projectId);
+  return { dhs, healthBand, insufficientData, breakdown, metrics };
 }
 
 /**
@@ -214,7 +208,7 @@ async function getDashboardAnalytics(currentUser) {
   const projects = await getAccessibleProjects(currentUser);
   const perProjectResults = await Promise.all(
     projects.map(async (project) => {
-      const result = await calculateProjectDHS(project._id);
+      const result = await computeProjectAnalyticsInternal(project._id);
       return { project, result };
     })
   );
@@ -234,14 +228,15 @@ async function getDashboardAnalytics(currentUser) {
 
   const projectSummaries = perProjectResults.map(({ project, result }) => {
     const m = result.metrics;
+    const internal = result.internal;
     totalTasks += m.totalTasks;
     completedTasks += m.completedTasks;
     overdueCount += m.overdueTasks;
     totalBugs += m.totalBugs;
-    openBugs += m.openBugs;
+    openBugs += internal.openBugs;
     reopenedBugs += m.reopenedBugs;
-    totalCompletedReviews += m.completedReviewsCount;
-    totalTurnaroundSum += m.turnaroundSum;
+    totalCompletedReviews += internal.completedReviewsCount;
+    totalTurnaroundSum += internal.turnaroundSum;
     pendingReviews += m.pendingReviews;
 
     for (const key of Object.keys(tasksByStatus)) {
@@ -261,7 +256,7 @@ async function getDashboardAnalytics(currentUser) {
       healthBand: result.healthBand,
       insufficientData: result.insufficientData,
       breakdown: result.breakdown,
-      metrics: stripInternalMetrics(m)
+      metrics: m
     };
   });
 
@@ -346,11 +341,7 @@ async function getProjectAnalytics(projectId, currentUser) {
 
   return {
     project,
-    dhs: dhsData.dhs,
-    healthBand: dhsData.healthBand,
-    insufficientData: dhsData.insufficientData,
-    breakdown: dhsData.breakdown,
-    metrics: stripInternalMetrics(dhsData.metrics)
+    ...dhsData
   };
 }
 

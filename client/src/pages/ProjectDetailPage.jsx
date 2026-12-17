@@ -29,7 +29,7 @@ const TABS = [
   { id: 'bugs', label: 'Bugs', icon: Bug },
   { id: 'reviews', label: 'Code Reviews', icon: GitPullRequest },
   { id: 'releases', label: 'Releases', icon: PackageCheck },
-  { id: 'activity', label: 'Activity & Comments', icon: Activity }
+  { id: 'activity', label: 'Activity Log', icon: Activity }
 ];
 
 const TASK_STATUSES = ['todo', 'in_progress', 'in_review', 'done'];

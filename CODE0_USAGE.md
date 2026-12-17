@@ -1,130 +1,162 @@
-# CodeZero Usage Log — DevTrack Phase 1 & Phase 3
+# Code0 Usage Log — DevTrack Development and Verification
 
-## How to Use CodeZero
+This log records the major AI-assisted implementation, review, and verification cycles for the DevTrack workspace. It summarizes the work and evidence without treating unexecuted tests as completed.
 
-CodeZero is the agent platform that manages work items, tasks, approvals, and automations inside this session. It is **not** how coding happens — it is the tooling that tracks what was given, where files changed, which reviews ran, and what corrections were made. To answer questions about CodeZero itself (where buttons are, settings, commands), call `codezero_help`.
+## Cycle 1 — Foundation and Authentication
 
----
+### Task Given to Code0
 
-### Activity 1 — Phase 1 Foundation Setup & Audit (Completed)
+Create and audit the JavaScript/CommonJS Express and React/Vite foundation, then implement authentication, role authorization, validation, and Admin user management without enabling public Admin self-registration.
 
-**Task Given to Code0:** Inspect the existing workspace directory structure, `server/package.json`, and `client/package.json` before creating/modifying any files. Build the Phase 1 foundation for DevTrack (JavaScript only, no TypeScript):
+### Files Generated / Modified
 
-- Root `.gitignore`: ignore `node_modules/`, `.env`, `dist/`, `.DS_Store`, and log files.
-- `server/package.json`: keep all installed dependencies intact; set `"type": "commonjs"`; add scripts `"start": "node server.js"` and `"dev": "nodemon server.js"`.
-- `server/.env.example` and `server/.env`:
-  - `PORT=5000`
-  - `MONGO_URI=mongodb://127.0.0.1:27017/devtrack`
-  - `JWT_SECRET=devtrack_super_secret_change_in_production`
-  - `JWT_EXPIRES_IN=7d`
-  - `CLIENT_URL=http://localhost:5173`
-  - `NODE_ENV=development`
-- `server/config/db.js`: export async `connectDB()` using `mongoose.connect(process.env.MONGO_URI)` that logs the connected host and exits the process (`process.exit(1)`) on connection failure.
-- `server/middleware/error.middleware.js`: export `notFound(req, res, next)` → 404 JSON `{success: false, message, stack}`. Export `errorHandler(err, req, res, next)` returning consistent JSON `{ success: false, message: err.message || 'Server Error', stack: process.env.NODE_ENV === 'development' ? err.stack : undefined }`, cleanly handling Mongoose CastError (400) and duplicate key 11000 (409).
-- `server/app.js`: configure `helmet()`, `cors({ origin: process.env.CLIENT_URL, credentials: true })`, `express.json({ limit: '10kb' })`, `cookieParser()`, `morgan('dev')` in development. Define `GET /api/health` → HTTP 200 with `{ success: true, status: 'ok', service: 'DevTrack API', database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected', timestamp: new Date().toISOString() }`. Attach `notFound` and `errorHandler` at the end. Export `app`.
-- `server/server.js`: load `dotenv.config()`, call `await connectDB()`, start listening on `process.env.PORT || 5000`.
-- `client/vite.config.js`: Configure `@vitejs/plugin-react` and `@tailwindcss/vite`, plus a dev server proxy forwarding `/api` to `http://localhost:5000`.
-- `client/src/index.css`: Replace boilerplate CSS with `@import "tailwindcss";`.
-- `client/src/App.jsx`: Create a clean DevTrack system status landing card using Tailwind CSS that fetches `/api/health` via axios on mount and displays the live API and MongoDB connection status.
+- Root `.gitignore`
+- `Server/package.json`, `Server/.env.example`, `Server/config/db.js`, `Server/app.js`, `Server/server.js`
+- `Server/models/User.js`
+- `Server/middleware/error.middleware.js`, `Server/middleware/auth.middleware.js`, `Server/middleware/role.middleware.js`, `Server/middleware/validate.middleware.js`
+- `Server/utils/jwt.js`
+- `Server/validators/auth.validator.js`, `Server/validators/user.validator.js`
+- `Server/services/auth.service.js`, `Server/services/user.service.js`
+- `Server/controllers/auth.controller.js`, `Server/controllers/user.controller.js`
+- `Server/routes/auth.routes.js`, `Server/routes/user.routes.js`
+- `client/vite.config.js`, `client/src/index.css`, `client/src/App.jsx`
+- Registration/auth UI and context files under `client/src/`
 
-**Files Generated / Modified:**
+### What I Reviewed
 
-| File | Change |
-|---|---|
-| `.gitignore` | New — ignores `node_modules/`, `.env`, `dist/`, `.DS_Store`, `*.log` |
-| `server/package.json` | Edited — kept all deps intact; added `"type": "commonjs"`; added `start`/`dev` scripts |
-| `server/.env.example` | New — environment variables listed |
-| `server/.env` | New — values filled in |
-| `server/config/db.js` | New — `connectDB()` with mongoose + exit-on-failure |
-| `server/middleware/error.middleware.js` | New — `notFound` + `errorHandler` |
-| `server/app.js` | Rewritten — proper CommonJS exports, middleware order, `/api/health` |
-| `server/server.js` | New — dotenv + connectDB + listen |
-| `client/vite.config.js` | Edited — added `@tailwindcss/vite`, `react()`, and `server.proxy` for `/api` |
-| `client/src/index.css` | New — replaced boilerplate with `@import "tailwindcss";` |
-| `client/src/App.jsx` | Rewritten — Tailwind landing card fetching `/api/health` via axios |
-| `client/src/main.jsx` | Existing — unchanged |
+- Environment variable requirements, ignored secrets, CommonJS imports/exports, and installed backend dependencies.
+- Middleware order, centralized HTTP status handling, password field selection/hash lifecycle, JWT cookie/Bearer behavior, and role gates.
+- Registration form role payload, server validator/service policy, and dashboard route redirects.
 
-**What I Reviewed:**
-- Read every file before editing; confirmed working tree state via `git_status`.
-- Verified middleware registration order in `app.js` (`helmet`, `cors`, `json`, `cookieParser`, `morgan`, then routes, then `notFound`, `errorHandler`).
-- Verified `taskSchema.virtual('isOverdue')` logic: `status !== 'done' && dueDate && new Date(dueDate) < new Date()` with `toJSON: { virtuals: true }` / `toObject: { virtuals: true }`.
-- Cross-checked route precedence: `GET /my-tasks` registered before `GET /:id` in task.routes.js.
-- Verified `/api/projects` and `/api/tasks` mounted before `notFound`/`errorHandler` in app.js.
-- Confirmed `client/src/main.jsx` unchanged and imports `./index.css` correctly.
-- Fixed `vite.config.js` to import `@tailwindcss/vite` and add Vite server proxy (`/api` → `http://localhost:5000`).
+### What I Tested
 
-**What I Tested:**
-- No local services running (MongoDB not started); could not execute `node server.js` or `npm test` (test script returns "no test specified"). Runtime testing requires MongoDB on `127.0.0.1:27017`.
+- Backend syntax and module loading, focused model/auth/RBAC checks, registration role behavior, and targeted frontend lint.
+- Live `/api/health` checks against the connected MongoDB service.
+- Browser sign-up/login flows and role-specific redirects in the later end-to-end pass.
 
-**What I Corrected or Learned:**
-- Initial `server/app.js` used `require('./middleware/error.middleware')` incorrectly; rewritten to destructure `{ notFound, errorHandler }` and apply `app.use(notFound)` / `app.use(errorHandler)` at the end.
-- `client/vite.config.js` originally lacked `@tailwindcss/vite` and server proxy; added both plus `plugins: [react(), tailwindcss()]`.
-- `client/src/App.jsx` was rewritten from the default Vite boilerplate to a clean Tailwind status card fetching `/api/health` via axios with loading and error states.
-- Removed `client/src/index.css` boilerplate CSS; replaced with single `@import "tailwindcss";` line.
+### What I Corrected or Learned
 
----
+- Registration originally ignored the selected role and forced `developer`; the service and validator were aligned so public signup honors `manager`, `developer`, and `client`.
+- Public registration explicitly rejects `admin` to prevent privilege self-assignment; Admin provisioning belongs to authenticated administration or a trusted seed.
+- The frontend stores the returned session token and restores the current session through `/api/auth/me`.
 
-### Activity 2 — Phase 3 Project, Task & Resource Authorization Audit (Completed)
+## Cycle 2 — Projects, Tasks, and Resource Isolation
 
-**Task Given to Code0:** Audit Server/ files — `models/Project.js`, `models/Task.js`, `middleware/projectAccess.middleware.js`, `validators/project.validator.js`, `validators/task.validator.js`, `services/project.service.js`, `services/task.service.js`, `controllers/project.controller.js`, `controllers/task.controller.js`, `routes/project.routes.js`, `routes/task.routes.js`, `app.js`. Confirm correctness against security and logic checklist; fix only actual bugs, missing imports, or security gaps.
+### Task Given to Code0
 
-**Files Reviewed:**
+Implement project/task management in the existing backend folder casing, validate user-role references and task assignment, and enforce resource-level project access.
 
-| File | Status |
-|---|---|
-| `Server/models/Project.js` | Read — schema present |
-| `Server/models/Task.js` | Read — schema present |
-| `Server/models/User.js` | Read — User schema present |
-| `Server/middleware/projectAccess.middleware.js` | Read — `canUserAccessProject` / `verifyProjectAccess` present |
-| `Server/middleware/auth.middleware.js` | Read — `protect` present |
-| `Server/middleware/role.middleware.js` | Read — `authorizeRoles` present |
-| `Server/middleware/validate.middleware.js` | Read — `validateRequest` present |
-| `Server/validators/project.validator.js` | Read |
-| `Server/validators/task.validator.js` | Read |
-| `Server/services/project.service.js` | Read |
-| `Server/services/task.service.js` | Read |
-| `Server/controllers/project.controller.js` | Read |
-| `Server/controllers/task.controller.js` | Read |
-| `Server/routes/project.routes.js` | Read |
-| `Server/routes/task.routes.js` | Read |
-| `Server/app.js` | Read |
+### Files Generated / Modified
 
-**Audit Results — No Bugs Found**
+- `Server/models/Project.js`, `Server/models/Task.js`
+- `Server/middleware/projectAccess.middleware.js`
+- `Server/validators/project.validator.js`, `Server/validators/task.validator.js`
+- `Server/services/project.service.js`, `Server/services/task.service.js`
+- `Server/controllers/project.controller.js`, `Server/controllers/task.controller.js`
+- `Server/routes/project.routes.js`, `Server/routes/task.routes.js`
+- `Server/app.js`
+- Project and task forms/tabs in `client/src/pages/ManagerDashboard.jsx`, `client/src/pages/DeveloperDashboard.jsx`, and `client/src/pages/ProjectDetailPage.jsx`
 
-**Schemas & Virtuals** ✅
-- `Project` enforces `deadline >= startDate` via custom validator on `deadline` (`value >= this.startDate`).
-- `Task` defines `isOverdue` virtual: `status !== 'done' && dueDate && new Date(dueDate) < new Date()`.
-- `toJSON: { virtuals: true }` and `toObject: { virtuals: true }` set so `isOverdue` serializes in JSON responses.
-- Compound indexes present: `{ managerId:1, status:1 }`, `{ clientId:1 }`, `{ teamMembers:1 }` (Project); `{ projectId:1, status:1 }`, `{ assignedTo:1, status:1 }`, `{ projectId:1, dueDate:1, status:1 }` (Task).
+### What I Reviewed
 
-**ObjectId Comparisons & Resource Authorization** ✅
-- `idString()` helper converts values via `String(value && value._id ? value._id : value)` — never compares raw ObjectId instances.
-- `canUserAccessProject` handles admin (full access), manager (matches `managerId`), developer (membership in `teamMembers`), client (matches `clientId`).
+- Mongoose schema field names, indexes, date ordering, task `isOverdue` virtual, and `completedAt` lifecycle.
+- Active manager/client/developer reference checks, team assignment membership, `GET /my-tasks` route precedence, and project access by role.
 
-**Membership & Assignment Integrity** ✅
-- `project.service.js` validates `managerId`, `clientId`, and `teamMembers` reference active users with matching roles via `validateActiveUser(...)` and `validateTeamMembers(...)`.
-- `task.service.js` rejects assigning a task to a developer not present in `project.teamMembers` (HTTP 400) via `ensureAssignedMember(...)`.
+### What I Tested
 
-**Completion Timestamp Lifecycle** ✅
-- Setting status to `'done'` sets `completedAt = new Date()`.
-- Moving away from `'done'` resets `completedAt = null`.
-- All three code paths handled: `createTask`, `updateTask`, `updateTaskStatus`.
+- Focused schema/virtual/validator checks, mocked service authorization cases, route protection, syntax/import checks, and live project/task workflows.
+- Verified that a Developer not on a project receives a project-scoped `403`, while the assigned Developer can view and update their tasks.
 
-**Route Precedence** ✅
-- `GET /my-tasks` registered before `GET /:id` in `task.routes.js`.
-- `/api/projects` and `/api/tasks` mounted before `notFound` and `errorHandler` in `app.js`.
+### What I Corrected or Learned
 
-**What I Tested:**
-- No runtime execution possible without MongoDB; could not invoke `node server.js` or run lint/build. Verification was by reading the source code directly.
+- Task assignment must be checked against the project's `teamMembers`, not just whether a User ID exists.
+- Resource access is role-specific: Admin globally, Manager by ownership, Developer by team membership, and Client by sponsorship.
+- Past-due tasks are marked overdue only while incomplete.
 
-**What I Corrected or Learned:**
-- No bugs, missing imports, or security gaps were found in any audited file. No changes were needed.
-- All implementations match the checklist requirements exactly.
+## Cycle 3 — Accountability Workflows
 
----
+### Task Given to Code0
 
-### Cross-Activity Notes
+Add bug reporting/reopening, code review decisions and turnaround, release readiness, entity comments, and project activity logs using the existing Mongoose schemas and project access rules.
 
-- Phase 2 (Authentication, RBAC & User Management) exists in the codebase: `Server/models/User.js`, `Server/middleware/auth.middleware.js`, `Server/middleware/role.middleware.js`, `Server/controllers/auth.controller.js`, `Server/controllers/user.controller.js`, `Server/routes/auth.routes.js`, `Server/routes/user.routes.js`, `Server/validators/auth.validator.js`, `Server/validators/user.validator.js`, `Server/services/auth.service.js`, `Server/services/user.service.js`, `Server/utils/jwt.js`.
-- No `client/.env` file exists in the repository.
-- No fake screenshots or unverified claims were included.
+### Files Generated / Modified
+
+- `Server/models/Bug.js`, `Server/models/CodeReview.js`, `Server/models/Release.js`, `Server/models/Comment.js`, `Server/models/ActivityLog.js`
+- Validators, services, controllers, and routes for bugs, reviews, releases, comments, and activity logs under `Server/`
+- `Server/app.js`
+- Related project workspace tabs and forms in `client/src/pages/ProjectDetailPage.jsx` and client-facing bug reporting in `client/src/pages/ClientDashboard.jsx`
+
+### What I Reviewed
+
+- Bug reopen history/count schema and atomic reopening behavior.
+- Reviewer self-assignment prevention, review decision permissions, turnaround calculation, readiness counter definitions, comment entity references, and activity ordering.
+
+### What I Tested
+
+- Focused schema, validator, mocked service workflow, syntax/import, and protected-route checks.
+- Live bug report → resolve → reopen, review request → approval, release readiness recomputation, comment submission, and activity log rendering.
+
+### What I Corrected or Learned
+
+- Reopening is a separate operation so history and `reopenCount` cannot be bypassed by a generic bug update.
+- Readiness is recomputed from current open critical/high bugs, incomplete tasks, and non-approved reviews.
+- Activity entries are sorted newest first and are supplemental audit records; logging failures do not crash the primary workflow.
+
+## Cycle 4 — Role Dashboards and Recharts Analytics
+
+### Task Given to Code0
+
+Build role-specific dashboards and delivery analytics that reflect accessible project data, provide actionable quality/workload metrics, and render charts reliably.
+
+### Files Generated / Modified
+
+- Role dashboards and app routing under `client/src/pages/` and `client/src/App.jsx`
+- `client/src/pages/ProjectDetailPage.jsx`
+- `client/src/pages/AnalyticsPage.jsx`
+- `Server/services/analytics.service.js`, analytics controller and route modules
+
+### What I Reviewed
+
+- Dashboard route guards and each role's project scope.
+- DHS sub-score formulas, baseline handling, health bands, overdue/open/reopened definitions, review turnaround, workload threshold logic, and chart inputs.
+
+### What I Tested
+
+- Live role dashboards, project filter behavior, KPI output, absence of `NaN`/`undefined`, and non-zero dimensions for all Recharts containers.
+- Workload/quality analytics responses and project-scoped analytics in the browser.
+
+### What I Corrected or Learned
+
+- Cold-start projects with no task, bug, completed-review, or pending-review data are marked `Baseline`; they are not represented as a confident evaluated score.
+- Workload flags use strictly greater-than thresholds: more than five active items or more than thirty estimated task hours.
+- DHS is a project-level workflow indicator, not an individual employee rating.
+
+## Cycle 5 — E2E Browser Verification and Seed Script
+
+### Task Given to Code0
+
+Run live browser workflows across authentication, Admin controls, route guards, project/task work, resource isolation, accountability workflows, Client reporting, and analytics; then create a realistic reset-and-seed script and submission-ready documentation.
+
+### Files Generated / Modified
+
+- `Server/seed/seed.js` and the `seed` script in `Server/package.json`
+- `README.md` and `CODE0_USAGE.md`
+- No unrelated existing worktree changes were overwritten.
+
+### What I Reviewed
+
+- Exact `Server/` versus `client/` casing, all eight Mongoose schemas, backend/frontend package manifests, REST route modules, project access rules, and the production DHS/workload implementation.
+- Current seed target database configuration before executing its explicitly destructive reset.
+
+### What I Tested
+
+- Live sign-up/login redirects, wrong-password feedback, session reload, Admin user list/self-deactivation and status toggle, route guards, and direct project isolation.
+- Manager-created sponsored project and tasks, overdue status, Developer task completion, bug reopening, self-review exclusion, review turnaround, release readiness, comments/activity, Client bug reporting, and Analytics charts/filter.
+- MongoDB persistence for roles, project references, task states, bug reopen history, review turnaround, readiness snapshot, comments, and activity ordering.
+- The Phase 7 seed command against local MongoDB; verified the six demo accounts, three project DHS bands, connected relationships, and collection counts.
+
+### What I Corrected or Learned
+
+- Public Admin signup remains intentionally unavailable; test/admin data is provisioned through a trusted setup path.
+- The seed command is explicitly destructive for its eight application collections, so it refuses `NODE_ENV=production` and must target a disposable development database.
+- Seeded overdue dates are generated relative to the run date, and project health bands are reported using the same analytics service used by the application.
