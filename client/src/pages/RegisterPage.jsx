@@ -152,7 +152,6 @@ export default function RegisterPage() {
                 <option value="developer">Developer</option>
                 <option value="manager">Manager</option>
                 <option value="client">Client</option>
-                <option value="admin">Admin</option>
               </select>
             </div>
 

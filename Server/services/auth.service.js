@@ -6,7 +6,13 @@ function httpError(statusCode, message) {
   return error;
 }
 
-async function registerUser({ name, email, password, profile }) {
+async function registerUser({ name, email, password, profile, role }) {
+  const registrationRoles = ['manager', 'developer', 'client'];
+  const accountRole = role || 'developer';
+  if (!registrationRoles.includes(accountRole)) {
+    throw httpError(400, 'Selected registration role is invalid');
+  }
+
   const normalizedEmail = email.trim().toLowerCase();
   const existingUser = await User.findOne({ email: normalizedEmail });
 
@@ -19,7 +25,7 @@ async function registerUser({ name, email, password, profile }) {
     email: normalizedEmail,
     passwordHash: password,
     profile,
-    role: 'developer'
+    role: accountRole
   });
 }
 

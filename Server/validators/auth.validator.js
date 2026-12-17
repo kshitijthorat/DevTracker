@@ -1,6 +1,6 @@
 const { body } = require('express-validator');
 
-const roles = ['admin', 'manager', 'developer', 'client'];
+const registrationRoles = ['manager', 'developer', 'client'];
 
 const registerValidator = [
   body('name')
@@ -17,7 +17,7 @@ const registerValidator = [
     .withMessage('Password must be at least 6 characters'),
   body('role')
     .optional()
-    .isIn(roles)
+    .isIn(registrationRoles)
     .withMessage('Role is invalid'),
   body('profile')
     .optional()
