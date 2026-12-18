@@ -4,6 +4,21 @@ DevTrack is a Software Delivery Quality & Accountability Platform. Unlike a gene
 
 The platform is designed to help teams understand delivery health and surface risk early. Its Delivery Health Score (DHS) is a project-level workflow indicator, not an individual performance rating.
 
+## Contents
+
+- [Tech stack](#tech-stack)
+- [Project structure](#folder-structure)
+- [Completed phases](#completed-phases)
+- [CodeZero contributions](#codezero-contributions)
+- [Setup and demo data](#setup)
+- [Security and role access](#security)
+- [Delivery Health Score and flow metrics](#delivery-health-score-and-workload)
+- [REST API reference](#rest-api-reference)
+- [Landing page](#landing-page)
+- [Onboarding and Help](#onboarding-and-help)
+- [Verification summary](#end-to-end-verification-summary)
+- [Known limitations](#known-limitations-and-security-trade-offs)
+
 ## Tech Stack
 
 | Area | Technologies |
@@ -49,7 +64,7 @@ DevTracker/
 
 ## Completed Phases
 
-1. **Foundation:** Express/MongoDB startup, security middleware, centralized errors, health endpoint, Vite proxy, and Tailwind foundation.
+1. **Foundation (CodeZero):** Express/MongoDB startup, security middleware, centralized errors, health endpoint, Vite proxy, and Tailwind foundation.
 2. **Authentication and user RBAC:** Password hashing, JWT cookie/Bearer authentication, validation, rate-limited login/registration, protected routes, and Admin user management.
 3. **Projects, tasks, and resource isolation:** Project/task schemas and APIs, membership and assignment validation, task status/completion lifecycle, overdue detection, and project-level authorization.
 4. **Accountability workflows:** Bug reporting and reopening history, code reviews and turnaround, release readiness, entity comments, and project activity logs.
@@ -60,6 +75,17 @@ DevTracker/
 9. **Flow, criteria, search, and notifications:** Team/project lead and cycle time, acceptance-criteria DoD checks, combined task/bug filters with pagination, and recipient-scoped in-app notifications.
 10. **Onboarding and Help:** Role-specific tours, glossary hints, dashboard checklists, searchable role-relevant help, and contextual empty states.
 11. **Public landing experience:** Lazy-loaded, reduced-motion-aware product overview with a workflow story, interactive DHS explainer, role previews, and feature summaries.
+
+## CodeZero Contributions
+
+The following work is credited to CodeZero:
+
+| Area | Contribution |
+|---|---|
+| Phase 1 foundation | Completed the Express/MongoDB startup, security middleware, centralized errors, health endpoint, Vite proxy, and Tailwind foundation. |
+| Login and registration | Added the Login and Registration module. |
+| API checks | Tested the DevTrack website's API endpoints using Postman. |
+| Documentation | Updated this README with project setup and implementation details. |
 
 ## Landing page
 
@@ -278,33 +304,6 @@ Each user has an `onboarding` field that persists completed/dismissed tours, che
 
 Paginated task, bug, and notification list responses retain their existing JSON bodies and expose the matching total through the `X-Total-Count` response header. The API CORS configuration exposes this header to browser clients.
 
-## End-to-End Verification Summary
-
-Live browser verification covered:
-
-- Registration and role-specific login redirects, wrong-password feedback, and session restoration after reload.
-- Admin user listing, self-deactivation protection, and deactivation/reactivation persistence.
-- Role route guards and project-level isolation for a Developer not assigned to a project.
-- Manager project creation, Client sponsorship, Developer assignment, task creation, and overdue detection.
-- Developer task completion persistence, bug reopening and `reopenCount`, reviewer self-exclusion, review decisions and numeric turnaround.
-- Release readiness recomputation, comments, chronological activity display, and Client bug reporting.
-- DHS metrics, project filtering, and non-zero Recharts container dimensions.
-
-The seed command is also verified against the current schemas and DHS calculation. It reports collection counts and each seeded project's actual DHS band.
-
-Phase 8 and 9 checks verified in this work:
-
-- **Phase 8:** Ticket-key concurrency, blocker validation and Client denial, Developer-only My Impact, review aging, shared completion checks, and idempotent backfill.
-- **Phase 9:** Flow calculations and role scope, `startedAt` retention, acceptance-criteria concurrency/RBAC/DoD, search edge cases, pagination totals and CORS exposure, notification recipient privacy and delivery-failure handling, visible-tab polling, and project-delete cleanup.
-
-## Known Limitations and Security Trade-offs
-
-- Public registration does not allow self-assigned Admin roles. An Admin must be provisioned by an existing Admin or a trusted setup process.
-- Each project has one `managerId`; co-management is not modeled.
-- Notifications are in-app and polled every 30 seconds while the browser tab is visible (no email, push, or real-time delivery); there is no scheduled stalled-task notification.
-- There is no Git or CI data, so DORA metrics are limited to flow metrics derived from task timestamps.
-- DHS is a heuristic aggregate of current task, bug, and review data. Cold-start projects are explicitly marked `Baseline`; the score should not be treated as an individual performance rating.
-
 ## Phase 8 RBAC and Completion Rules
 
 - `PATCH /api/tasks/:id/block` allows Admin, the owning project Manager, or the assigned Developer. Clients are forbidden, and a reason is required when setting `isBlocked=true`.
@@ -335,3 +334,30 @@ Phase 8 and 9 checks verified in this work:
 - `client/src/onboarding/glossary.js`: glossary definitions, tooltip text, and short action hints.
 - `client/src/onboarding/checklists.js`: checklist labels and data-backed completion detectors.
 - `client/src/onboarding/helpContent.js`: role-specific getting-started and guide text.
+
+## End-to-End Verification Summary
+
+Live browser verification covered:
+
+- Registration and role-specific login redirects, wrong-password feedback, and session restoration after reload.
+- Admin user listing, self-deactivation protection, and deactivation/reactivation persistence.
+- Role route guards and project-level isolation for a Developer not assigned to a project.
+- Manager project creation, Client sponsorship, Developer assignment, task creation, and overdue detection.
+- Developer task completion persistence, bug reopening and `reopenCount`, reviewer self-exclusion, review decisions and numeric turnaround.
+- Release readiness recomputation, comments, chronological activity display, and Client bug reporting.
+- DHS metrics, project filtering, and non-zero Recharts container dimensions.
+
+The seed command is also verified against the current schemas and DHS calculation. It reports collection counts and each seeded project's actual DHS band.
+
+Phase 8 and 9 checks verified in this work:
+
+- **Phase 8:** Ticket-key concurrency, blocker validation and Client denial, Developer-only My Impact, review aging, shared completion checks, and idempotent backfill.
+- **Phase 9:** Flow calculations and role scope, `startedAt` retention, acceptance-criteria concurrency/RBAC/DoD, search edge cases, pagination totals and CORS exposure, notification recipient privacy and delivery-failure handling, visible-tab polling, and project-delete cleanup.
+
+## Known Limitations and Security Trade-offs
+
+- Public registration does not allow self-assigned Admin roles. An Admin must be provisioned by an existing Admin or a trusted setup process.
+- Each project has one `managerId`; co-management is not modeled.
+- Notifications are in-app and polled every 30 seconds while the browser tab is visible (no email, push, or real-time delivery); there is no scheduled stalled-task notification.
+- There is no Git or CI data, so DORA metrics are limited to flow metrics derived from task timestamps.
+- DHS is a heuristic aggregate of current task, bug, and review data. Cold-start projects are explicitly marked `Baseline`; the score should not be treated as an individual performance rating.
