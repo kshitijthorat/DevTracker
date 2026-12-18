@@ -59,6 +59,20 @@ DevTracker/
 8. **Ticket accountability and delivery controls:** Atomic project ticket keys, blocker/stalling signals, shared task status transitions, Definition-of-Done guard, review auto-completion, employee-owned My Impact metrics, and review-queue aging.
 9. **Flow, criteria, search, and notifications:** Team/project lead and cycle time, acceptance-criteria DoD checks, combined task/bug filters with pagination, and recipient-scoped in-app notifications.
 10. **Onboarding and Help:** Role-specific tours, glossary hints, dashboard checklists, searchable role-relevant help, and contextual empty states.
+11. **Public landing experience:** Lazy-loaded, reduced-motion-aware product overview with a workflow story, interactive DHS explainer, role previews, and feature summaries.
+
+## Landing page
+
+The public landing page lives in `client/src/landing/` and is lazy-loaded at `/`. Edit its visible copy, role descriptions, story steps, sample visuals, and footer details in `client/src/landing/data/content.js`. `AUTHOR_NAME` and `REPO_URL` are intentionally empty; their footer links are hidden until values are supplied.
+
+The landing page uses the existing frontend packages:
+
+- `motion` (`motion/react`) handles component reveals, role transitions, and the interactive score gauge.
+- `gsap` and `ScrollTrigger` handle the desktop scroll story and scrubbed problem statement.
+- `@gsap/react` scopes animation setup and cleanup to the story component lifecycle.
+- `lenis` provides landing-only smooth scrolling and is synchronized with the GSAP ticker.
+
+The page honors the system reduced-motion preference: smooth scrolling, pinned and scrubbed scroll effects, and decorative motion are disabled, while the same story and previews remain visible in static form. The pinned story is only enabled on viewports at least 1024px wide when reduced motion is not requested.
 
 ## Setup
 

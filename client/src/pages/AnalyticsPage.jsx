@@ -37,17 +37,17 @@ const BAND_STYLES = {
 };
 
 const TASK_STATUS_COLORS = {
-  todo: '#94a3b8',
-  in_progress: '#3b82f6',
-  in_review: '#8b5cf6',
-  done: '#10b981'
+  todo: '#86868B',
+  in_progress: '#0071E3',
+  in_review: '#AF52DE',
+  done: '#34C759'
 };
 
 function getDhsBarColor(dhs, insufficientData) {
   if (insufficientData) return '#94a3b8';
-  if (dhs >= 80) return '#10b981';
-  if (dhs >= 60) return '#f59e0b';
-  return '#f43f5e';
+  if (dhs >= 80) return '#34C759';
+  if (dhs >= 60) return '#FF9F0A';
+  return '#FF3B30';
 }
 
 function formatDuration(hours) {
@@ -461,7 +461,7 @@ export default function AnalyticsPage() {
                   <div>
                     <h4 className="text-sm font-semibold text-slate-800 mb-1">Weekly median lead time</h4>
                     <div className="h-[240px]">
-                      <ResponsiveContainer width="100%" height="100%">
+                      <ResponsiveContainer width="100%" height={240}>
                         <LineChart data={flowMetrics?.weekly || []}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                           <XAxis
@@ -478,7 +478,7 @@ export default function AnalyticsPage() {
                             type="monotone"
                             dataKey="medianLeadTimeHours"
                             name="Median lead time"
-                            stroke="#4f46e5"
+                            stroke="#0071E3"
                             strokeWidth={2}
                             connectNulls={false}
                             dot={{ r: 3 }}
@@ -490,7 +490,7 @@ export default function AnalyticsPage() {
                   <div>
                     <h4 className="text-sm font-semibold text-slate-800 mb-1">Weekly throughput</h4>
                     <div className="h-[240px]">
-                      <ResponsiveContainer width="100%" height="100%">
+                      <ResponsiveContainer width="100%" height={240}>
                         <BarChart data={flowMetrics?.weekly || []}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                           <XAxis
@@ -500,7 +500,7 @@ export default function AnalyticsPage() {
                           />
                           <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                           <Tooltip />
-                          <Bar dataKey="completedCount" name="Completed tasks" fill="#0ea5e9" radius={[5, 5, 0, 0]} />
+                          <Bar dataKey="completedCount" name="Completed tasks" fill="#34C759" radius={[5, 5, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     </div>
@@ -526,7 +526,7 @@ export default function AnalyticsPage() {
               <EmptyState message="There are no pending reviews in this scope." />
             ) : (
               <div className="h-[220px]">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height={220}>
                   <BarChart data={reviewQueueList} layout="vertical" margin={{ left: 20, right: 20 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                     <XAxis type="number" tick={{ fontSize: 12 }} />
@@ -534,7 +534,7 @@ export default function AnalyticsPage() {
                     <Tooltip />
                     <Bar dataKey="ageHours" name="Pending hours" radius={[0, 6, 6, 0]}>
                       {reviewQueueList.map((item) => (
-                        <Cell key={item.id} fill={item.isSlow ? '#e11d48' : '#f59e0b'} />
+                        <Cell key={item.id} fill={item.isSlow ? '#FF3B30' : '#FF9F0A'} />
                       ))}
                     </Bar>
                   </BarChart>
@@ -600,7 +600,7 @@ export default function AnalyticsPage() {
                     {taskStatusChartData.map((entry) => (
                       <Cell
                         key={entry.key}
-                        fill={TASK_STATUS_COLORS[entry.key] || '#6366f1'}
+                        fill={TASK_STATUS_COLORS[entry.key] || '#0071E3'}
                       />
                     ))}
                   </Bar>
@@ -623,8 +623,8 @@ export default function AnalyticsPage() {
                   <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
                   <Tooltip />
                   <Legend />
-                  <Bar dataKey="Total" fill="#6366f1" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="Reopened" fill="#f97316" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="Total" fill="#0071E3" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="Reopened" fill="#FF9F0A" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -707,7 +707,7 @@ export default function AnalyticsPage() {
                         <Bar
                           dataKey="activeTasks"
                           name="Active Tasks"
-                          fill="#4f46e5"
+                          fill="#0071E3"
                           radius={[4, 4, 0, 0]}
                         />
                         <Bar
@@ -719,7 +719,7 @@ export default function AnalyticsPage() {
                         <Bar
                           dataKey="estimatedHours"
                           name="Estimated Hours"
-                          fill="#0ea5e9"
+                          fill="#AF52DE"
                           radius={[4, 4, 0, 0]}
                         />
                       </BarChart>

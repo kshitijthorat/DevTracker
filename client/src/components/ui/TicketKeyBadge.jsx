@@ -24,7 +24,7 @@ export default function TicketKeyBadge({ ticketKey, className = '' }) {
         type="button"
         title={copied ? 'Copied' : `Copy ${ticketKey}`}
         onClick={handleCopy}
-        className={`inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700 hover:bg-slate-200 ${className}`}
+        className={`inline-flex items-center rounded-md border border-black/[0.08] bg-[#F5F5F7] px-2 py-0.5 font-mono text-xs font-medium text-[#1D1D1F] hover:bg-black/[0.06] ${className}`}
       >
         {copied ? 'Copied' : ticketKey}
       </button>

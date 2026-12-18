@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute';
 import { AuthProvider, getRoleHomePath, useAuth } from './context/AuthContext';
@@ -13,6 +14,8 @@ import NotificationsPage from './pages/NotificationsPage';
 import HelpPage from './pages/HelpPage';
 import { TourProvider } from './onboarding/TourProvider';
 
+const LandingPage = lazy(() => import('./landing/LandingPage'));
+
 function RootRedirect() {
   const { user, loading } = useAuth();
 
@@ -25,7 +28,11 @@ function RootRedirect() {
   }
 
   if (!user) {
-    return <Navigate to="/login" replace />;
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#080B12]" aria-hidden="true" />}>
+        <LandingPage />
+      </Suspense>
+    );
   }
 
   return <Navigate to={getRoleHomePath(user.role)} replace />;

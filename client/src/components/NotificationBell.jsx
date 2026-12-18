@@ -93,18 +93,18 @@ export default function NotificationBell() {
           setIsOpen(nextOpen);
           if (nextOpen) loadNotifications();
         }}
-        className="relative inline-flex items-center justify-center w-9 h-9 rounded-lg text-slate-600 hover:bg-slate-100"
+        className="relative inline-flex items-center justify-center w-9 h-9 rounded-full text-[#6E6E73] hover:bg-black/[0.05]"
       >
         <Bell className="w-5 h-5" />
         {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+          <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-[#0071E3] text-white text-[10px] font-bold flex items-center justify-center">
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
         )}
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 top-11 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="absolute right-0 top-11 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-black/[0.08] bg-white/90 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.12)]">
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <h2 className="text-sm font-semibold text-slate-900">Notifications</h2>
             <button type="button" onClick={markAllRead} className="text-xs font-medium text-indigo-700 hover:text-indigo-900">

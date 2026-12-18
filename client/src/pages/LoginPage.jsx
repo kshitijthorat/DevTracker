@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Lock, Mail, Zap } from 'lucide-react';
+import { AlertCircle, ArrowRight, Lock, Mail } from 'lucide-react';
 import { parseApiError } from '../api/axios';
 import { getRoleHomePath, useAuth } from '../context/AuthContext';
+import AuthLayout from '../components/ui/AuthLayout';
 
 export default function LoginPage() {
   const { user, loading, login } = useAuth();
@@ -33,18 +34,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200/80 p-8">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center shadow-sm">
-            <Zap className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">DevTrack</h1>
-            <p className="text-xs text-slate-500">Software Delivery Quality & Accountability</p>
-          </div>
-        </div>
-
+    <AuthLayout subtitle="Software Delivery Quality & Accountability">
         <h2 className="text-lg font-semibold text-slate-900 mb-1">Welcome back</h2>
         <p className="text-sm text-slate-500 mb-6">
           Sign in to access your role workspace and delivery metrics.
@@ -115,11 +105,10 @@ export default function LoginPage() {
 
         <p className="mt-6 text-center text-sm text-slate-600">
           Don&apos;t have an account?{' '}
-          <Link to="/register" className="font-semibold text-indigo-600 hover:text-indigo-700">
+            <Link to="/register" className="font-semibold text-[#0071E3] hover:text-[#0077ED]">
             Create an account
           </Link>
         </p>
-      </div>
-    </div>
+    </AuthLayout>
   );
 }

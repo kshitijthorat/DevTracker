@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" fill="none">
+  <title>DevTrack</title>
+  <defs>
+    <linearGradient id="devgrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#9333EA"/>
+      <stop offset="52%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#06D6C2"/>
+    </linearGradient>
+  </defs>
+  <path d="M42 24 H91 C139 24 168 57 168 100 C168 143 139 176 91 176 H42 V145 H89 C119 145 137 127 137 100 C137 73 119 55 89 55 H42 Z" fill="url(#devgrad)"/>
+  <rect x="57" y="105" width="13" height="34" rx="4" fill="#A78BFA"/>
+  <rect x="77" y="88" width="13" height="51" rx="4" fill="#818CF8"/>
+  <rect x="97" y="70" width="13" height="69" rx="4" fill="#38BDF8"/>
+  <path d="M66 119 L91 142 L146 82" stroke="#071426" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M66 115 L91 138 L146 78" stroke="#34E6A1" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

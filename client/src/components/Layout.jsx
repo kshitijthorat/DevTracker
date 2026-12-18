@@ -6,8 +6,7 @@ import {
   LogOut,
   Menu,
   ShieldCheck,
-  X,
-  Zap
+  X
 } from 'lucide-react';
 import { getRoleHomePath, useAuth } from '../context/AuthContext';
 import { RoleBadge } from './ui/Badges';
@@ -69,18 +68,16 @@ export default function Layout({ title, subtitle, children }) {
   }
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-slate-900 text-slate-100">
-      <div className="flex items-center justify-between px-5 h-16 border-b border-slate-800">
-        <div className="flex items-center gap-2.5 text-white font-bold tracking-tight text-lg">
-          <span className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center shadow-sm">
-            <Zap className="w-4 h-4 text-white" />
-          </span>
+    <div className="flex flex-col h-full bg-[#FBFBFD] text-[#1D1D1F]">
+      <div className="flex items-center justify-between px-5 h-16 border-b border-black/[0.06]">
+        <div className="flex items-center gap-2.5 text-[#1D1D1F] font-bold tracking-tight text-lg">
+          <img src="/devtrack-logo.svg" alt="" aria-hidden="true" className="h-8 w-8 object-contain" />
           <span>DevTrack</span>
         </div>
         <button
           type="button"
           onClick={() => setSidebarOpen(false)}
-          className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+          className="lg:hidden p-1.5 rounded-lg text-[#6E6E73] hover:text-black hover:bg-black/5"
           aria-label="Close navigation"
         >
           <X className="w-5 h-5" />
@@ -88,7 +85,7 @@ export default function Layout({ title, subtitle, children }) {
       </div>
 
       <nav data-tour="role-navigation" className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
-        <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
           Workspace
         </p>
         {navItems.map((item) => {
@@ -105,8 +102,8 @@ export default function Layout({ title, subtitle, children }) {
               className={({ isActive }) =>
                 `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
                   isActive
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                    ? 'bg-black/[0.05] text-[#1D1D1F]'
+                    : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.04]'
                 }`
               }
             >
@@ -117,14 +114,14 @@ export default function Layout({ title, subtitle, children }) {
         })}
       </nav>
 
-      <div className="p-4 border-t border-slate-800">
-        <div className="flex items-center gap-3 px-2 py-2 rounded-xl bg-slate-800/60">
-          <div className="w-9 h-9 rounded-full bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-xs font-bold text-indigo-300 shrink-0">
+      <div className="p-4 border-t border-black/[0.06]">
+        <div className="flex items-center gap-3 px-2 py-2 rounded-xl bg-black/[0.03]">
+          <div className="w-9 h-9 rounded-full bg-[#0071E3]/10 border border-[#0071E3]/20 flex items-center justify-center text-xs font-bold text-[#0071E3] shrink-0">
             {user?.profile?.avatarInitials || user?.name?.slice(0, 2)?.toUpperCase() || 'DT'}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-white truncate">{user?.name}</p>
-            <p className="text-xs text-slate-400 truncate">
+            <p className="text-sm font-medium text-[#1D1D1F] truncate">{user?.name}</p>
+            <p className="text-xs text-[#86868B] truncate">
               {user?.profile?.designation || user?.email}
             </p>
           </div>
@@ -134,9 +131,9 @@ export default function Layout({ title, subtitle, children }) {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
+    <div className="min-h-screen bg-[#F5F5F7] flex">
       {/* Desktop sidebar */}
-      <aside className="hidden lg:block w-64 shrink-0 border-r border-slate-200">
+      <aside className="hidden lg:block w-64 shrink-0 border-r border-black/[0.06]">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
@@ -153,7 +150,7 @@ export default function Layout({ title, subtitle, children }) {
 
       {/* Main content column */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 bg-white/80 backdrop-blur-xl border-b border-black/[0.06] px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -166,12 +163,12 @@ export default function Layout({ title, subtitle, children }) {
             </button>
             <div className="min-w-0">
               {title && (
-                <h1 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
+                <h1 className="text-base sm:text-lg font-semibold tracking-tight text-[#1D1D1F] truncate">
                   {title}
                 </h1>
               )}
               {subtitle && (
-                <p className="text-xs text-slate-500 truncate hidden sm:block">{subtitle}</p>
+                <p className="text-xs text-[#6E6E73] truncate hidden sm:block">{subtitle}</p>
               )}
             </div>
           </div>

@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Briefcase, Building2, Lock, Mail, User, Zap } from 'lucide-react';
+import { AlertCircle, ArrowRight, Briefcase, Building2, Lock, Mail, User } from 'lucide-react';
 import { parseApiError } from '../api/axios';
 import { getRoleHomePath, useAuth } from '../context/AuthContext';
+import AuthLayout from '../components/ui/AuthLayout';
 
 export default function RegisterPage() {
   const { user, loading, register } = useAuth();
@@ -53,18 +54,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 flex items-center justify-center p-4">
-      <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200/80 p-8">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center shadow-sm">
-            <Zap className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">DevTrack</h1>
-            <p className="text-xs text-slate-500">Create your delivery workspace account</p>
-          </div>
-        </div>
-
+    <AuthLayout subtitle="Create your delivery workspace account" size="wide">
         {errorState.message && (
           <div className="mb-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-start gap-2.5">
             <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
@@ -204,11 +194,10 @@ export default function RegisterPage() {
 
         <p className="mt-6 text-center text-sm text-slate-600">
           Already have an account?{' '}
-          <Link to="/login" className="font-semibold text-indigo-600 hover:text-indigo-700">
+          <Link to="/login" className="font-semibold text-[#0071E3] hover:text-[#0077ED]">
             Sign in
           </Link>
         </p>
-      </div>
-    </div>
+    </AuthLayout>
   );
 }
