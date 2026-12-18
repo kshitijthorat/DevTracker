@@ -31,4 +31,9 @@ const reopenBug = forwardAsyncErrors(async (req, res) => {
   return res.status(200).json({ success: true, bug });
 });
 
-module.exports = { getBugs, createBug, updateBug, reopenBug };
+const getBugByKey = forwardAsyncErrors(async (req, res) => {
+  const bug = await bugService.getBugByKey(req.params.ticketKey, req.user);
+  return res.status(200).json({ success: true, bug });
+});
+
+module.exports = { getBugs, createBug, updateBug, reopenBug, getBugByKey };

@@ -7,6 +7,16 @@ const analyticsController = require('../controllers/analytics.controller');
 const router = express.Router();
 
 router.use(protect);
+router.get(
+  '/my-impact/export',
+  authorizeRoles('developer'),
+  analyticsController.exportMyImpact
+);
+router.get(
+  '/my-impact',
+  authorizeRoles('developer'),
+  analyticsController.getMyImpact
+);
 router.get('/dashboard', analyticsController.getDashboard);
 router.get('/projects/:projectId', analyticsController.getProjectAnalytics);
 router.get(

@@ -160,3 +160,42 @@ Run live browser workflows across authentication, Admin controls, route guards, 
 - Public Admin signup remains intentionally unavailable; test/admin data is provisioned through a trusted setup path.
 - The seed command is explicitly destructive for its eight application collections, so it refuses `NODE_ENV=production` and must target a disposable development database.
 - Seeded overdue dates are generated relative to the run date, and project health bands are reported using the same analytics service used by the application.
+
+## Cycle 6 — Phase 8 Ticket, Blocker, DoD, Impact, and Aging Controls
+
+### Task Given to Code0
+
+Add human-readable shared task/bug ticket keys, task blocker/stall metadata, Definition-of-Done completion guards, review approval auto-sync, employee-owned My Impact analytics/export, and review-queue aging without changing existing DHS or overload formulas.
+
+### Files Generated / Modified
+
+- `Server/models/Project.js`, `Server/models/Task.js`, `Server/models/Bug.js`
+- `Server/utils/ticketKey.util.js`, `Server/migrations/phase8-backfill.js`
+- Task, Bug, Review, Analytics services/routes/controllers/validators and centralized error handling
+- `Server/seed/seed.js`, `Server/package.json`, `Server/.env.example`
+- `client/src/components/ui/TicketKeyBadge.jsx`, `Badges.jsx`
+- Developer, Manager, Project Detail, Client, and Analytics frontend pages
+- `README.md` and `CODE0_USAGE.md`
+
+### What I Reviewed
+
+- Existing CommonJS route/controller/service architecture and project-access middleware.
+- Real Task, Bug, CodeReview, and Project enum/field names before adding identifiers or status behavior.
+- The shared DHS formula and existing workload thresholds, which remained unchanged.
+- Existing Task status endpoints and review decision flow to ensure all task completion transitions use one service function.
+
+### What I Tested
+
+- Phase 8 migration ran twice; the first run backfilled existing documents and the second run modified zero documents.
+- Phase 7/8 seed ran against local MongoDB; FINPAY/HLTH/CORE retained Healthy/Moderate Risk/At Risk DHS bands.
+- Live 10-request concurrent task creation produced 10 unique ticket keys.
+- Live blocker checks produced `400` without a reason and `403` for Client; unblock cleared reason/timestamps.
+- Live My Impact checks produced `403` for Manager and Client, developer metrics for the Developer, and a valid CSV `200` response.
+- Analytics review queue returned pending count, average/oldest age, slow count, and oldest pending items.
+- Client production build completed; only the existing large-bundle Vite chunk warning remained.
+
+### What I Corrected or Learned
+
+- Mongoose 9 migration update syntax required plain per-document saves rather than an unsupported update pipeline array.
+- Project ticket counters must be incremented atomically and key changes rejected after ticket creation; backfill and seed assign task/bug keys through the same counter helper.
+- My Impact and review/bug/workload privacy depend on server-side role and resource checks rather than frontend filtering.

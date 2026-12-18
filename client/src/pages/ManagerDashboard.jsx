@@ -11,6 +11,7 @@ import api, { parseApiError } from '../api/axios';
 import Layout from '../components/Layout';
 import { StatusBadge } from '../components/ui/Badges';
 import Modal from '../components/ui/Modal';
+import TicketKeyBadge from '../components/ui/TicketKeyBadge';
 
 const INITIAL_PROJECT_FORM = {
   name: '',
@@ -34,21 +35,27 @@ export default function ManagerDashboard() {
   const [projectForm, setProjectForm] = useState(INITIAL_PROJECT_FORM);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [attentionTasks, setAttentionTasks] = useState([]);
+  const [reviewQueue, setReviewQueue] = useState(null);
 
   useEffect(() => {
     let active = true;
 
     async function loadData() {
       try {
-        const [projRes, devRes, clientRes] = await Promise.all([
+        const [projRes, devRes, clientRes, taskRes, qualityRes] = await Promise.all([
           api.get('/projects'),
           api.get('/users?role=developer&isActive=true'),
-          api.get('/users?role=client&isActive=true')
+          api.get('/users?role=client&isActive=true'),
+          api.get('/tasks'),
+          api.get('/analytics/quality')
         ]);
         if (active) {
           setProjects(projRes.data?.projects || []);
           setDevelopers(devRes.data?.users || []);
           setClients(clientRes.data?.users || []);
+          setAttentionTasks((taskRes.data?.tasks || []).filter((task) => task.isBlocked || task.isStalled));
+          setReviewQueue(qualityRes.data?.reviewQueue || null);
           setError('');
         }
       } catch (err) {
@@ -153,6 +160,42 @@ export default function ManagerDashboard() {
             <Users className="w-5 h-5 text-sky-600" />
           </div>
           <p className="text-2xl font-bold text-slate-900">{stats.teamSize}</p>
+        </div>
+      </section>
+
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5">
+          <h2 className="text-base font-semibold text-slate-900 mb-3">Needs Attention</h2>
+          {attentionTasks.length === 0 ? (
+            <p className="text-sm text-slate-500">No blocked or stalled tasks.</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {attentionTasks.slice(0, 8).map((task) => (
+                <div key={task._id} className="py-3 flex items-start gap-3">
+                  <TicketKeyBadge ticketKey={task.ticketKey} />
+                  <div className="min-w-0">
+                    <Link to={`/projects/${task.projectId?._id || task.projectId}`} className="text-sm font-medium text-slate-900 hover:text-indigo-600">{task.title}</Link>
+                    <p className="text-xs text-slate-500">{task.assignedTo?.name || 'Unassigned'} • {task.isBlocked ? task.blockedReason : `${task.stalledHours || 0}h stalled`}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200 p-5">
+          <h2 className="text-base font-semibold text-slate-900 mb-3">Review Queue Aging</h2>
+          <div className="grid grid-cols-3 gap-2 mb-3">
+            <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Pending</p><p className="text-xl font-bold">{reviewQueue?.pendingCount ?? 0}</p></div>
+            <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Avg Age</p><p className="text-xl font-bold">{reviewQueue?.avgPendingAgeHours ?? 0}h</p></div>
+            <div className="rounded-lg bg-rose-50 p-3"><p className="text-xs text-rose-600">Slow &gt;24h</p><p className="text-xl font-bold text-rose-700">{reviewQueue?.slowPendingCount ?? 0}</p></div>
+          </div>
+          {reviewQueue?.items?.slice(0, 5).map((item) => (
+            <div key={item.id} className="flex items-center gap-2 py-1.5 text-xs">
+              <TicketKeyBadge ticketKey={item.ticketKey} />
+              <span className="font-medium text-slate-800 truncate">{item.taskTitle}</span>
+              <span className={`ml-auto ${item.isSlow ? 'text-rose-700 font-semibold' : 'text-slate-500'}`}>{item.ageHours}h</span>
+            </div>
+          ))}
         </div>
       </section>
 

@@ -4,12 +4,13 @@ const Project = require('../models/Project');
 const Task = require('../models/Task');
 const { canUserAccessProject } = require('../middleware/projectAccess.middleware');
 const { logActivity } = require('./activityLog.service');
+const taskService = require('./task.service');
 
 const reviewStatuses = ['pending', 'changes_requested', 'approved'];
 const decisionStatuses = ['changes_requested', 'approved'];
 const reviewPopulate = [
   { path: 'projectId', select: 'name key' },
-  { path: 'taskId', select: 'title status assignedTo' },
+  { path: 'taskId', select: 'title status assignedTo ticketKey' },
   { path: 'requestedBy', select: 'name email role profile' },
   { path: 'reviewerId', select: 'name email role profile' }
 ];
@@ -87,8 +88,9 @@ async function createReview(data, currentUser) {
   });
 
   if (['in_progress', 'todo'].includes(task.status)) {
-    task.status = 'in_review';
-    await task.save();
+    await taskService.transitionTaskStatus(task._id, 'in_review', currentUser, {
+      skipAuthorization: true
+    });
   }
 
   await logActivity({
@@ -172,7 +174,47 @@ async function submitReviewDecision(reviewId, { status, reviewNotes }, currentUs
     entityId: review._id,
     metadata: { status }
   });
-  return review.populate(reviewPopulate);
+  let autoSync = { completed: false, reasons: [] };
+  if (status === 'approved' && review.taskId) {
+    try {
+      const task = await Task.findById(review.taskId);
+      if (!task) {
+        autoSync = { completed: false, reasons: ['Linked task no longer exists'] };
+      } else if (task.status === 'done') {
+        autoSync = { completed: false, reasons: ['Task is already done'] };
+      } else if (task.isBlocked) {
+        autoSync = { completed: false, reasons: ['Task is currently blocked'] };
+      } else {
+        const evaluation = await taskService.evaluateTaskCompletion(task._id);
+        if (evaluation.canComplete) {
+          await taskService.transitionTaskStatus(task._id, 'done', currentUser, {
+            skipAuthorization: true
+          });
+          await logActivity({
+            projectId: project._id,
+            actorId: currentUser._id,
+            action: 'task_auto_completed',
+            entityType: 'task',
+            entityId: task._id,
+            metadata: { reason: 'Approved code review', reviewId: review._id, ticketKey: task.ticketKey }
+          });
+          autoSync = { completed: true };
+        } else {
+          autoSync = {
+            completed: false,
+            reasons: evaluation.blockers.map((blocker) =>
+              `${blocker.ticketKey || blocker.type}:${blocker.title} (${blocker.status})`
+            )
+          };
+        }
+      }
+    } catch (syncError) {
+      console.error('Failed to auto-sync approved review:', syncError);
+      autoSync = { completed: false, reasons: ['Task auto-sync failed'] };
+    }
+  }
+  const populatedReview = await review.populate(reviewPopulate);
+  return { review: populatedReview, autoSync };
 }
 
 async function resubmitReview(reviewId, { prLink, summary } = {}, currentUser) {

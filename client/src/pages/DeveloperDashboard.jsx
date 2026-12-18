@@ -11,7 +11,9 @@ import {
 } from 'lucide-react';
 import api, { parseApiError } from '../api/axios';
 import Layout from '../components/Layout';
-import { PriorityBadge, StatusBadge } from '../components/ui/Badges';
+import { BlockedBadge, PriorityBadge, StalledBadge, StatusBadge } from '../components/ui/Badges';
+import TicketKeyBadge from '../components/ui/TicketKeyBadge';
+import Modal from '../components/ui/Modal';
 import { useAuth } from '../context/AuthContext';
 
 const TASK_STATUSES = ['todo', 'in_progress', 'in_review', 'done'];
@@ -26,6 +28,10 @@ export default function DeveloperDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
+  const [impactRange, setImpactRange] = useState('90d');
+  const [impact, setImpact] = useState(null);
+  const [blockTarget, setBlockTarget] = useState(null);
+  const [blockReason, setBlockReason] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -62,6 +68,21 @@ export default function DeveloperDashboard() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    async function loadImpact() {
+      try {
+        const rangeParam = impactRange === 'all' ? 'all' : impactRange;
+        const res = await api.get('/analytics/my-impact', { params: { range: rangeParam } });
+        if (active) setImpact(res.data);
+      } catch {
+        if (active) setImpact(null);
+      }
+    }
+    loadImpact();
+    return () => { active = false; };
+  }, [impactRange]);
+
   const assignedBugs = useMemo(() => {
     return bugs.filter(
       (bug) => String(bug.assignedTo?._id || bug.assignedTo) === String(user?._id)
@@ -83,9 +104,50 @@ export default function DeveloperDashboard() {
       const res = await api.patch(`/tasks/${taskId}/status`, { status });
       setTasks((prev) => prev.map((t) => (t._id === taskId ? res.data.task : t)));
     } catch (err) {
-      setError(parseApiError(err, 'Failed to update task status.').message);
+      const parsed = parseApiError(err, 'Failed to update task status.');
+      const blockers = err?.response?.data?.blockers;
+      if (err?.response?.status === 409 && Array.isArray(blockers)) {
+        setError(`${parsed.message}: ${blockers.map((b) => `${b.ticketKey || b.type} — ${b.title} (${b.status})`).join('; ')}`);
+      } else {
+        setError(parsed.message);
+      }
     } finally {
       setBusyId('');
+    }
+  }
+
+  async function handleToggleBlocker() {
+    if (!blockTarget) return;
+    setBusyId(blockTarget._id);
+    try {
+      const res = await api.patch(`/tasks/${blockTarget._id}/block`, {
+        isBlocked: !blockTarget.isBlocked,
+        reason: !blockTarget.isBlocked ? blockReason.trim() : undefined
+      });
+      setTasks((prev) => prev.map((task) => (task._id === blockTarget._id ? res.data.task : task)));
+      setBlockTarget(null);
+      setBlockReason('');
+    } catch (err) {
+      setError(parseApiError(err, 'Failed to update blocker.').message);
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  async function handleExportImpact() {
+    try {
+      const res = await api.get('/analytics/my-impact/export', {
+        params: { range: impactRange },
+        responseType: 'blob'
+      });
+      const url = window.URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `my-impact-${impactRange}.csv`;
+      link.click();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(parseApiError(err, 'Failed to export My Impact.').message);
     }
   }
 
@@ -125,6 +187,56 @@ export default function DeveloperDashboard() {
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
+      )}
+
+      {impact && (
+        <section className="mb-8 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">My Impact</h2>
+              <p className="text-xs text-slate-500">Personal delivery summary</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={impactRange}
+                onChange={(e) => setImpactRange(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+              >
+                <option value="30d">30d</option>
+                <option value="90d">90d</option>
+                <option value="all">All Time</option>
+              </select>
+              <button type="button" onClick={handleExportImpact} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold">
+                Export CSV
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            {[
+              ['Tasks Completed', impact.tasksCompleted],
+              ['On-Time', `${impact.onTimePercent}%`],
+              ['Bugs Resolved', impact.bugsResolved],
+              ['Reviews Completed', impact.reviewsCompleted],
+              ['Avg Turnaround', `${impact.avgReviewTurnaroundHours}h`]
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                <p className="text-[11px] text-slate-500">{label}</p>
+                <p className="text-xl font-bold text-slate-900">{value}</p>
+              </div>
+            ))}
+          </div>
+          {impact.recentItems?.length > 0 && (
+            <div className="mt-4 divide-y divide-slate-100">
+              {impact.recentItems.slice(0, 5).map((item, index) => (
+                <div key={`${item.type}-${item.ticketKey}-${index}`} className="py-2 flex items-center gap-2 text-xs">
+                  <TicketKeyBadge ticketKey={item.ticketKey} />
+                  <span className="font-medium text-slate-800">{item.title}</span>
+                  <span className="ml-auto text-slate-400">{new Date(item.date).toLocaleDateString()}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       {/* Summary Row */}
@@ -183,7 +295,13 @@ export default function DeveloperDashboard() {
                   <tr key={task._id} className="hover:bg-slate-50/70">
                     <td className="px-6 py-3.5">
                       <div className="font-medium text-slate-900 flex items-center gap-2">
+                        <TicketKeyBadge ticketKey={task.ticketKey} />
                         <span>{task.title}</span>
+                        {task.isBlocked ? (
+                          <BlockedBadge reason={task.blockedReason} />
+                        ) : task.isStalled ? (
+                          <StalledBadge hours={task.stalledHours} />
+                        ) : null}
                         {task.isOverdue && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-700 border border-rose-200">
                             <AlertTriangle className="w-3 h-3" />
@@ -224,6 +342,16 @@ export default function DeveloperDashboard() {
                           </option>
                         ))}
                       </select>
+                      {(task.isBlocked || task.status !== 'done') && <button
+                        type="button"
+                        onClick={() => {
+                          setBlockReason(task.blockedReason || '');
+                          setBlockTarget(task);
+                        }}
+                        className="ml-2 px-2 py-1 rounded-lg border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50"
+                      >
+                        {task.isBlocked ? 'Unblock' : 'Flag Blocker'}
+                      </button>}
                     </td>
                   </tr>
                 ))}
@@ -252,6 +380,7 @@ export default function DeveloperDashboard() {
                 <div key={bug._id} className="p-5 flex items-start justify-between gap-4">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2 mb-1">
+                      <TicketKeyBadge ticketKey={bug.ticketKey} />
                       <PriorityBadge severity={bug.severity} />
                       <StatusBadge status={bug.status} />
                       {bug.reopenCount > 0 && (
@@ -391,6 +520,31 @@ export default function DeveloperDashboard() {
           </div>
         )}
       </section>
+      <Modal
+        isOpen={Boolean(blockTarget)}
+        onClose={() => setBlockTarget(null)}
+        title={blockTarget?.isBlocked ? 'Unblock Task' : 'Flag Task Blocker'}
+      >
+        {blockTarget?.isBlocked ? (
+          <p className="text-sm text-slate-600 mb-4">Clear the blocker for {blockTarget.title}?</p>
+        ) : (
+          <textarea
+            rows={3}
+            minLength={5}
+            maxLength={500}
+            value={blockReason}
+            onChange={(e) => setBlockReason(e.target.value)}
+            placeholder="Describe the blocker (minimum 5 characters)"
+            className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm mb-4"
+          />
+        )}
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={() => setBlockTarget(null)} className="px-3 py-2 rounded-lg bg-slate-100 text-sm">Cancel</button>
+          <button type="button" disabled={busyId === blockTarget?._id || (!blockTarget?.isBlocked && blockReason.trim().length < 5)} onClick={handleToggleBlocker} className="px-3 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold">
+            {blockTarget?.isBlocked ? 'Unblock' : 'Flag Blocker'}
+          </button>
+        </div>
+      </Modal>
     </Layout>
   );
 }

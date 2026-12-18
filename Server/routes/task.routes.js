@@ -7,13 +7,15 @@ const taskController = require('../controllers/task.controller');
 const {
   createTaskValidator,
   updateTaskValidator,
-  updateTaskStatusValidator
+  updateTaskStatusValidator,
+  blockTaskValidator
 } = require('../validators/task.validator');
 
 const router = express.Router();
 
 router.use(protect);
 router.get('/my-tasks', taskController.getMyTasks);
+router.get('/key/:ticketKey', taskController.getTaskByKey);
 router.get('/', taskController.getTasks);
 router.post(
   '/',
@@ -23,6 +25,12 @@ router.post(
   taskController.createTask
 );
 router.get('/:id', taskController.getTask);
+router.patch(
+  '/:id/block',
+  ...blockTaskValidator,
+  validateRequest,
+  taskController.setTaskBlocked
+);
 router.patch(
   '/:id',
   authorizeRoles('admin', 'manager'),

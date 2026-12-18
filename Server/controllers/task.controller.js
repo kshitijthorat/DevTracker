@@ -12,7 +12,9 @@ const getTasks = forwardAsyncErrors(async (req, res) => {
     status: req.query.status,
     priority: req.query.priority,
     assignedTo: req.query.assignedTo,
-    overdue: req.query.overdue
+    overdue: req.query.overdue,
+    blocked: req.query.blocked,
+    stalled: req.query.stalled
   });
   return res.status(200).json({ success: true, count: tasks.length, tasks });
 });
@@ -42,4 +44,17 @@ const updateTaskStatus = forwardAsyncErrors(async (req, res) => {
   return res.status(200).json({ success: true, task });
 });
 
-module.exports = { getTasks, getMyTasks, createTask, getTask, updateTask, updateTaskStatus };
+const getTaskByKey = forwardAsyncErrors(async (req, res) => {
+  const task = await taskService.getTaskByKey(req.params.ticketKey, req.user);
+  return res.status(200).json({ success: true, task });
+});
+
+const setTaskBlocked = forwardAsyncErrors(async (req, res) => {
+  const task = await taskService.setTaskBlocked(req.params.id, {
+    isBlocked: req.body.isBlocked,
+    reason: req.body.reason
+  }, req.user);
+  return res.status(200).json({ success: true, task });
+});
+
+module.exports = { getTasks, getMyTasks, createTask, getTask, getTaskByKey, updateTask, updateTaskStatus, setTaskBlocked };

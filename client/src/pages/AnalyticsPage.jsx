@@ -192,6 +192,7 @@ export default function AnalyticsPage() {
   }, [dashboardData]);
 
   const workloadList = useMemo(() => workloadData?.workload || [], [workloadData]);
+  const reviewQueueList = useMemo(() => qualityData?.reviewQueue?.items || [], [qualityData]);
 
   const subScoreRows = useMemo(() => {
     const b = activeSummary?.breakdown || {
@@ -346,6 +347,39 @@ export default function AnalyticsPage() {
                 {qualityData?.reviewStatusBreakdown?.pending ?? 0} pending
               </p>
             </div>
+          </section>
+
+          <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs mb-8">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">Review Queue Aging</h3>
+                <p className="text-xs text-slate-500">Open reviews older than 24 hours are slow</p>
+              </div>
+              <div className="flex gap-2 text-xs">
+                <span className="px-3 py-1.5 rounded-lg bg-slate-100">Pending {qualityData?.reviewQueue?.pendingCount ?? 0}</span>
+                <span className="px-3 py-1.5 rounded-lg bg-amber-50 text-amber-800">Avg {qualityData?.reviewQueue?.avgPendingAgeHours ?? 0}h</span>
+                <span className="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700">Slow {qualityData?.reviewQueue?.slowPendingCount ?? 0}</span>
+              </div>
+            </div>
+            {reviewQueueList.length === 0 ? (
+              <p className="text-sm text-slate-500">No pending reviews.</p>
+            ) : (
+              <div className="h-[220px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={reviewQueueList} layout="vertical" margin={{ left: 20, right: 20 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis type="number" tick={{ fontSize: 12 }} />
+                    <YAxis type="category" dataKey="ticketKey" width={90} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Bar dataKey="ageHours" name="Pending hours" radius={[0, 6, 6, 0]}>
+                      {reviewQueueList.map((item) => (
+                        <Cell key={item.id} fill={item.isSlow ? '#e11d48' : '#f59e0b'} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </section>
 
           {/* DHS Sub-Score Breakdown */}

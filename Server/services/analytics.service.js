@@ -6,6 +6,7 @@ const Release = require('../models/Release');
 const Task = require('../models/Task');
 const User = require('../models/User');
 const { canUserAccessProject } = require('../middleware/projectAccess.middleware');
+const STALLED_HOURS = Number(process.env.STALLED_HOURS) || 48;
 
 function httpError(statusCode, message) {
   const error = new Error(message);
@@ -361,7 +362,7 @@ async function getWorkloadAnalytics(currentUser, { projectId } = {}) {
       projectId: { $in: projectIds },
       status: { $ne: 'done' },
       assignedTo: { $ne: null }
-    }).select('assignedTo estimatedHours'),
+    }).select('assignedTo estimatedHours isBlocked status statusChangedAt ticketKey updatedAt createdAt'),
     Bug.find({
       projectId: { $in: projectIds },
       status: { $in: ['open', 'in_progress', 'reopened'] },
@@ -400,7 +401,9 @@ async function getWorkloadAnalytics(currentUser, { projectId } = {}) {
       profile: dev.profile,
       activeTasks: 0,
       activeBugs: 0,
-      estimatedHours: 0
+      estimatedHours: 0,
+      blockedCount: 0,
+      stalledCount: 0
     });
   }
 
@@ -409,6 +412,13 @@ async function getWorkloadAnalytics(currentUser, { projectId } = {}) {
     if (!workloadMap.has(key)) continue;
     const entry = workloadMap.get(key);
     entry.activeTasks += 1;
+    if (task.isBlocked) entry.blockedCount += 1;
+    if (!task.isBlocked && ['in_progress', 'in_review'].includes(task.status)) {
+      const reference = task.statusChangedAt || task.updatedAt || task.createdAt;
+      if ((Date.now() - new Date(reference).getTime()) / 3600000 > STALLED_HOURS) {
+        entry.stalledCount += 1;
+      }
+    }
     entry.estimatedHours = Number(
       (entry.estimatedHours + Number(task.estimatedHours || 0)).toFixed(1)
     );
@@ -449,9 +459,19 @@ async function getQualityAnalytics(currentUser, { projectId } = {}) {
   const projects = await resolveScopedProjects(currentUser, projectId);
   const projectIds = projects.map((p) => p._id);
 
-  const [bugs, reviews, releases] = await Promise.all([
+  const [bugs, reviews, openReviews, releases] = await Promise.all([
     Bug.find({ projectId: { $in: projectIds } }).select('status severity reopenCount'),
     CodeReview.find({ projectId: { $in: projectIds } }).select('status turnaroundHours'),
+    CodeReview.find({
+      projectId: { $in: projectIds },
+      status: { $in: ['pending', 'changes_requested'] }
+    })
+      .populate([
+        { path: 'taskId', select: 'title ticketKey' },
+        { path: 'projectId', select: 'key' },
+        { path: 'reviewerId', select: 'name' }
+      ])
+      .select('taskId projectId reviewerId status submittedAt'),
     Release.find({ projectId: { $in: projectIds } })
       .populate({ path: 'projectId', select: 'name key' })
       .select('projectId version title status targetDate readinessSnapshot')
@@ -513,6 +533,32 @@ async function getQualityAnalytics(currentUser, { projectId } = {}) {
     }
   }
 
+  const REVIEW_SLA_HOURS = Number(process.env.REVIEW_SLA_HOURS) || 24;
+  const reviewQueueItems = openReviews.map((review) => {
+    const ageHours = (Date.now() - new Date(review.submittedAt).getTime()) / 3600000;
+    return {
+      id: review._id,
+      ticketKey: review.taskId?.ticketKey || null,
+      taskTitle: review.taskId?.title || 'Task',
+      projectKey: review.projectId?.key || null,
+      reviewerName: review.reviewerId?.name || 'Unassigned',
+      status: review.status,
+      ageHours: Number(ageHours.toFixed(1)),
+      isSlow: ageHours > REVIEW_SLA_HOURS
+    };
+  }).sort((a, b) => b.ageHours - a.ageHours);
+
+  const ages = reviewQueueItems.map((item) => item.ageHours);
+  const reviewQueue = {
+    pendingCount: reviewQueueItems.length,
+    avgPendingAgeHours: ages.length
+      ? Number((ages.reduce((sum, age) => sum + age, 0) / ages.length).toFixed(1))
+      : 0,
+    oldestPendingHours: ages.length ? Number(Math.max(...ages).toFixed(1)) : 0,
+    slowPendingCount: reviewQueueItems.filter((item) => item.isSlow).length,
+    items: reviewQueueItems.slice(0, 10)
+  };
+
   return {
     totalBugs,
     reopenedBugs,
@@ -522,6 +568,7 @@ async function getQualityAnalytics(currentUser, { projectId } = {}) {
     totalReviews: reviews.length,
     reviewStatusBreakdown,
     avgReviewTurnaroundHours,
+    reviewQueue,
     releaseReadinessSummary: {
       totalReleases: releases.length,
       readyReleases,
@@ -539,11 +586,172 @@ async function getQualityAnalytics(currentUser, { projectId } = {}) {
   };
 }
 
+async function getMyImpact(currentUser, { range = '90d' } = {}) {
+  if (currentUser.role !== 'developer') {
+    throw httpError(403, 'Forbidden');
+  }
+  if (!['30d', '90d', 'all'].includes(range)) {
+    throw httpError(400, 'Range must be 30d, 90d, or all');
+  }
+  const now = new Date();
+  let startDate = null;
+  if (range === '30d') startDate = new Date(now.getTime() - 30 * 24 * 3600000);
+  if (range === '90d') startDate = new Date(now.getTime() - 90 * 24 * 3600000);
+
+  const [tasksCompleted, bugsResolved, reviewsCompleted, activeTasks, activeBugs] = await Promise.all([
+    Task.find({
+      assignedTo: currentUser._id,
+      status: 'done',
+      completedAt: { $ne: null, ...(startDate ? { $gte: startDate, $lte: now } : {}) }
+    }).select('title ticketKey dueDate completedAt'),
+    Bug.find({
+      assignedTo: currentUser._id,
+      status: { $in: ['resolved', 'closed'] },
+      ...(startDate ? {
+        $expr: {
+          $and: [
+            { $gte: [{ $ifNull: ['$resolvedAt', '$updatedAt'] }, startDate] },
+            { $lte: [{ $ifNull: ['$resolvedAt', '$updatedAt'] }, now] }
+          ]
+        }
+      } : {})
+    }).select('title ticketKey resolvedAt updatedAt status'),
+    CodeReview.find({
+      reviewerId: currentUser._id,
+      status: { $in: ['approved', 'changes_requested'] },
+      reviewedAt: { $ne: null, ...(startDate ? { $gte: startDate, $lte: now } : {}) }
+    }).select('taskId projectId status reviewedAt turnaroundHours').populate({ path: 'taskId', select: 'ticketKey title' }),
+    Task.find({
+      assignedTo: currentUser._id,
+      status: { $ne: 'done' }
+    }).select('estimatedHours'),
+    Bug.find({
+      assignedTo: currentUser._id,
+      status: { $in: ['open', 'in_progress', 'reopened'] }
+    }).select('_id')
+  ]);
+
+  const onTimeCount = tasksCompleted.filter((task) =>
+    !task.dueDate || new Date(task.completedAt) <= new Date(task.dueDate)
+  ).length;
+  const onTimePercent = tasksCompleted.length === 0
+    ? 100
+    : Number(((onTimeCount / tasksCompleted.length) * 100).toFixed(1));
+
+  const reviewTurnarounds = reviewsCompleted
+    .map((review) => Number(review.turnaroundHours))
+    .filter((value) => Number.isFinite(value));
+  const avgReviewTurnaroundHours = reviewTurnarounds.length
+    ? Number((reviewTurnarounds.reduce((sum, value) => sum + value, 0) / reviewTurnarounds.length).toFixed(1))
+    : 0;
+
+  const estimatedHours = activeTasks.reduce(
+    (sum, task) => sum + Number(task.estimatedHours || 0),
+    0
+  );
+  const recentItems = [
+    ...tasksCompleted.map((task) => ({
+      ticketKey: task.ticketKey,
+      title: task.title,
+      type: 'task',
+      date: task.completedAt
+    })),
+    ...bugsResolved.map((bug) => ({
+      ticketKey: bug.ticketKey,
+      title: bug.title,
+      type: 'bug',
+      date: bug.resolvedAt || bug.updatedAt
+    })),
+    ...reviewsCompleted.map((review) => ({
+      ticketKey: review.taskId?.ticketKey || null,
+      title: 'Code review',
+      type: 'review',
+      date: review.reviewedAt
+    }))
+  ].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 10);
+
+  return {
+    range,
+    tasksCompleted: tasksCompleted.length,
+    onTimePercent,
+    bugsResolved: bugsResolved.length,
+    reviewsCompleted: reviewsCompleted.length,
+    avgReviewTurnaroundHours,
+    currentWorkload: {
+      activeItems: activeTasks.length + activeBugs.length,
+      estimatedHours: Number(estimatedHours.toFixed(1))
+    },
+    recentItems
+  };
+}
+
+function escapeCsvField(value) {
+  let text = value === null || value === undefined ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (/[",\r\n]/.test(text)) text = `"${text.replace(/"/g, '""')}"`;
+  return text;
+}
+
+async function getMyImpactCsv(currentUser, { range = '90d' } = {}) {
+  if (currentUser.role !== 'developer') {
+    throw httpError(403, 'Forbidden');
+  }
+  if (!['30d', '90d', 'all'].includes(range)) {
+    throw httpError(400, 'Range must be 30d, 90d, or all');
+  }
+  const now = new Date();
+  const startDate = range === 'all'
+    ? null
+    : new Date(now.getTime() - (range === '30d' ? 30 : 90) * 24 * 3600000);
+  const windowFilter = startDate
+    ? { $gte: startDate, $lte: now }
+    : { $exists: true };
+
+  const [tasks, bugs, reviews] = await Promise.all([
+    Task.find({ assignedTo: currentUser._id, status: 'done', completedAt: windowFilter })
+      .select('title ticketKey status completedAt'),
+    Bug.find({
+      assignedTo: currentUser._id,
+      status: { $in: ['resolved', 'closed'] },
+      ...(startDate ? {
+        $expr: {
+          $and: [
+            { $gte: [{ $ifNull: ['$resolvedAt', '$updatedAt'] }, startDate] },
+            { $lte: [{ $ifNull: ['$resolvedAt', '$updatedAt'] }, now] }
+          ]
+        }
+      } : {})
+    }).select('title ticketKey status resolvedAt updatedAt'),
+    CodeReview.find({
+      reviewerId: currentUser._id,
+      status: { $in: ['approved', 'changes_requested'] },
+      reviewedAt: windowFilter
+    }).select('status reviewedAt turnaroundHours taskId').populate({ path: 'taskId', select: 'ticketKey title' })
+  ]);
+
+  const rows = [
+    ['Type', 'TicketKey', 'Title', 'Status', 'CompletedDate', 'Metric'],
+    ...tasks.map((task) => ['task', task.ticketKey || '', task.title, task.status, task.completedAt?.toISOString() || '', 'completed']),
+    ...bugs.map((bug) => ['bug', bug.ticketKey || '', bug.title, bug.status, (bug.resolvedAt || bug.updatedAt)?.toISOString() || '', 'resolved']),
+    ...reviews.map((review) => [
+      'review',
+      review.taskId?.ticketKey || '',
+      review.taskId?.title || 'Code review',
+      review.status,
+      review.reviewedAt?.toISOString() || '',
+      `${review.turnaroundHours ?? 0}h`
+    ])
+  ];
+  return rows.map((row) => row.map(escapeCsvField).join(',')).join('\r\n') + '\r\n';
+}
+
 module.exports = {
   getAccessibleProjects,
   calculateProjectDHS,
   getDashboardAnalytics,
   getProjectAnalytics,
   getWorkloadAnalytics,
-  getQualityAnalytics
+  getQualityAnalytics,
+  getMyImpact,
+  getMyImpactCsv
 };

@@ -27,9 +27,13 @@ exports.errorHandler = (err, req, res, next) => {
   }
 
   const statusCode = err.statusCode || 500;
-  res.status(statusCode).json({
+  const payload = {
     success: false,
     message: err.message || 'Server Error',
     stack: process.env.NODE_ENV === 'development' ? err.stack : undefined
-  });
+  };
+  if (Array.isArray(err.blockers)) {
+    payload.blockers = err.blockers;
+  }
+  res.status(statusCode).json(payload);
 };

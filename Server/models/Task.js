@@ -54,7 +54,20 @@ const taskSchema = new mongoose.Schema({
   completedAt: {
     type: Date,
     default: null
-  }
+  },
+  ticketNumber: { type: Number },
+  ticketKey: {
+    type: String,
+    uppercase: true,
+    trim: true,
+    unique: true,
+    sparse: true
+  },
+  isBlocked: { type: Boolean, default: false },
+  blockedReason: { type: String, trim: true, maxlength: 500, default: '' },
+  blockedAt: { type: Date, default: null },
+  blockedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  statusChangedAt: { type: Date, default: Date.now }
 }, {
   timestamps: true,
   toJSON: { virtuals: true },

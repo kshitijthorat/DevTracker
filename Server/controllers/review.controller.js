@@ -21,12 +21,16 @@ const createReview = forwardAsyncErrors(async (req, res) => {
 });
 
 const submitReviewDecision = forwardAsyncErrors(async (req, res) => {
-  const review = await reviewService.submitReviewDecision(
+  const result = await reviewService.submitReviewDecision(
     req.params.id,
     req.body,
     req.user
   );
-  return res.status(200).json({ success: true, review });
+  return res.status(200).json({
+    success: true,
+    review: result.review,
+    autoSync: result.autoSync
+  });
 });
 
 const resubmitReview = forwardAsyncErrors(async (req, res) => {

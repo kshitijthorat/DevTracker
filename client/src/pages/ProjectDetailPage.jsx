@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import api, { parseApiError } from '../api/axios';
 import Layout from '../components/Layout';
-import { PriorityBadge, RoleBadge, StatusBadge } from '../components/ui/Badges';
+import { BlockedBadge, PriorityBadge, RoleBadge, StalledBadge, StatusBadge } from '../components/ui/Badges';
+import TicketKeyBadge from '../components/ui/TicketKeyBadge';
 import Modal from '../components/ui/Modal';
 import { getRoleHomePath, useAuth } from '../context/AuthContext';
 
@@ -115,6 +116,8 @@ export default function ProjectDetailPage() {
 
   const [modalError, setModalError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [blockTarget, setBlockTarget] = useState(null);
+  const [blockReason, setBlockReason] = useState('');
 
   const isAdminOrManager = useMemo(() => {
     if (!user || !project) return false;
@@ -279,7 +282,32 @@ export default function ProjectDetailPage() {
       const res = await api.patch(`/tasks/${taskId}/status`, { status });
       setTasks((prev) => prev.map((t) => (t._id === taskId ? res.data.task : t)));
     } catch (err) {
-      setError(parseApiError(err, 'Failed to update task status.').message);
+      const parsed = parseApiError(err, 'Failed to update task status.');
+      const blockers = err?.response?.data?.blockers;
+      if (err?.response?.status === 409 && Array.isArray(blockers)) {
+        setError(`${parsed.message}: ${blockers.map((b) => `${b.ticketKey || b.type} — ${b.title} (${b.status})`).join('; ')}`);
+      } else {
+        setError(parsed.message);
+      }
+    } finally {
+      setBusyId('');
+    }
+  }
+
+  async function handleToggleBlocker() {
+    if (!blockTarget) return;
+    setBusyId(blockTarget._id);
+    try {
+      const res = await api.patch(`/tasks/${blockTarget._id}/block`, {
+        isBlocked: !blockTarget.isBlocked,
+        reason: !blockTarget.isBlocked ? blockReason.trim() : undefined
+      });
+      setTasks((prev) => prev.map((task) => (task._id === blockTarget._id ? res.data.task : task)));
+      setBlockTarget(null);
+      setBlockReason('');
+      refreshLogs();
+    } catch (err) {
+      setModalError(parseApiError(err, 'Failed to update blocker.').message);
     } finally {
       setBusyId('');
     }
@@ -677,7 +705,13 @@ export default function ProjectDetailPage() {
                           <tr key={task._id} className="hover:bg-slate-50/70">
                             <td className="px-6 py-3.5">
                               <div className="font-medium text-slate-900 flex items-center gap-2">
+                                <TicketKeyBadge ticketKey={task.ticketKey} />
                                 <span>{task.title}</span>
+                                {task.isBlocked ? (
+                                  <BlockedBadge reason={task.blockedReason} />
+                                ) : task.isStalled ? (
+                                  <StalledBadge hours={task.stalledHours} />
+                                ) : null}
                                 {task.isOverdue && (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-700 border border-rose-200">
                                     <AlertTriangle className="w-3 h-3" />
@@ -718,6 +752,18 @@ export default function ProjectDetailPage() {
                                 </select>
                               ) : (
                                 <StatusBadge status={task.status} />
+                              )}
+                              {(task.isBlocked || task.status !== 'done') && (isAdminOrManager || (user?.role === 'developer' && idMatches(task.assignedTo, user._id))) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBlockReason(task.blockedReason || '');
+                                    setBlockTarget(task);
+                                  }}
+                                  className="ml-2 px-2 py-1 rounded-lg border border-slate-200 text-[11px] text-slate-600"
+                                >
+                                  {task.isBlocked ? 'Unblock' : 'Flag Blocker'}
+                                </button>
                               )}
                             </td>
                           </tr>
@@ -769,6 +815,7 @@ export default function ProjectDetailPage() {
                       >
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
+                            <TicketKeyBadge ticketKey={bug.ticketKey} />
                             <PriorityBadge severity={bug.severity} />
                             <StatusBadge status={bug.status} />
                             {bug.reopenCount > 0 && (
@@ -1412,7 +1459,7 @@ export default function ProjectDetailPage() {
                 <option value="">None</option>
                 {tasks.map((t) => (
                   <option key={t._id} value={t._id}>
-                    {t.title}
+                    {t.ticketKey ? `${t.ticketKey} — ` : ''}{t.title}
                   </option>
                 ))}
               </select>
@@ -1796,6 +1843,34 @@ export default function ProjectDetailPage() {
             </button>
           </div>
         </form>
+      </Modal>
+      <Modal
+        isOpen={Boolean(blockTarget)}
+        onClose={() => setBlockTarget(null)}
+        title={blockTarget?.isBlocked ? 'Unblock Task' : 'Flag Task Blocker'}
+      >
+        {modalError && (
+          <div className="mb-3 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm">{modalError}</div>
+        )}
+        {blockTarget?.isBlocked ? (
+          <p className="text-sm text-slate-600 mb-4">Clear the blocker for {blockTarget.title}?</p>
+        ) : (
+          <textarea
+            rows={3}
+            minLength={5}
+            maxLength={500}
+            value={blockReason}
+            onChange={(e) => setBlockReason(e.target.value)}
+            placeholder="Describe the blocker (minimum 5 characters)"
+            className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm mb-4"
+          />
+        )}
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={() => setBlockTarget(null)} className="px-3 py-2 rounded-lg bg-slate-100 text-sm">Cancel</button>
+          <button type="button" disabled={busyId === blockTarget?._id || (!blockTarget?.isBlocked && blockReason.trim().length < 5)} onClick={handleToggleBlocker} className="px-3 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold">
+            {blockTarget?.isBlocked ? 'Unblock' : 'Flag Blocker'}
+          </button>
+        </div>
       </Modal>
     </Layout>
   );

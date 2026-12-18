@@ -12,6 +12,7 @@ const Release = require('../models/Release');
 const Task = require('../models/Task');
 const User = require('../models/User');
 const { calculateProjectDHS } = require('../services/analytics.service');
+const { generateProjectTicketKey } = require('../utils/ticketKey.util');
 
 const collections = [
   { name: 'User', model: User },
@@ -54,7 +55,12 @@ function makeTask(projectId, createdBy, assignedTo, details) {
     dueDate: daysFromNow(details.dueInDays),
     completedAt: details.completedInDaysAgo === undefined
       ? null
-      : daysFromNow(-details.completedInDaysAgo)
+      : daysFromNow(-details.completedInDaysAgo),
+    statusChangedAt: details.statusChangedAt || new Date(),
+    isBlocked: details.isBlocked || false,
+    blockedReason: details.blockedReason || '',
+    blockedAt: details.isBlocked ? new Date() : null,
+    blockedBy: details.isBlocked ? assignedTo : null
   };
 }
 
@@ -70,6 +76,15 @@ function addActivity(rows, project, actor, action, entityType, entityId, daysAgo
     createdAt,
     updatedAt: createdAt
   });
+}
+
+async function assignTicketKeys(project, items) {
+  for (const item of items) {
+    const ticket = await generateProjectTicketKey(project._id);
+    item.ticketNumber = ticket.ticketNumber;
+    item.ticketKey = ticket.ticketKey;
+    await item.save();
+  }
 }
 
 async function seedDatabase() {
@@ -209,6 +224,7 @@ async function seedDatabase() {
         estimatedHours: 3
       })
     ]);
+    await assignTicketKeys(finpay, finpayTasks);
 
     const healthTasks = await Task.create([
       makeTask(healthSync._id, manager._id, developer1._id, {
@@ -234,7 +250,8 @@ async function seedDatabase() {
         status: 'in_progress',
         priority: 'high',
         dueInDays: -3,
-        estimatedHours: 12
+        estimatedHours: 12,
+        statusChangedAt: new Date(Date.now() - 60 * 60 * 60 * 1000)
       }),
       makeTask(healthSync._id, manager._id, developer1._id, {
         title: 'Add provider handoff notes',
@@ -244,6 +261,7 @@ async function seedDatabase() {
         estimatedHours: 5
       })
     ]);
+    await assignTicketKeys(healthSync, healthTasks);
 
     const coreTasks = await Task.create([
       makeTask(core._id, manager._id, developer2._id, {
@@ -282,9 +300,12 @@ async function seedDatabase() {
         description: 'Bound retries and report the last dependency failure clearly.',
         status: 'todo',
         dueInDays: -1,
-        estimatedHours: 6
+        estimatedHours: 6,
+        isBlocked: true,
+        blockedReason: 'Waiting for Windows CI runners to reproduce the retry synchronization.'
       })
     ]);
+    await assignTicketKeys(core, coreTasks);
 
     const finpayBugs = await Bug.create([
       {
@@ -310,12 +331,14 @@ async function seedDatabase() {
         resolvedAt: daysFromNow(-11)
       }
     ]);
+    await assignTicketKeys(finpay, finpayBugs);
 
     const healthBugs = await Bug.create([
       {
         title: 'Visit summary visible after care-team reassignment',
         description: 'A former care-team member can still see the visit summary after reassignment.',
         projectId: healthSync._id,
+        linkedTaskId: healthTasks[2]._id,
         reportedBy: client2._id,
         assignedTo: developer1._id,
         severity: 'high',
@@ -340,6 +363,7 @@ async function seedDatabase() {
         resolvedAt: null
       }
     ]);
+    await assignTicketKeys(healthSync, healthBugs);
 
     const coreBugs = await Bug.create([
       {
@@ -370,6 +394,7 @@ async function seedDatabase() {
         resolvedAt: null
       }
     ]);
+    await assignTicketKeys(core, coreBugs);
 
     const finpayReviews = await CodeReview.create([
       {

@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Project = require('../models/Project');
 const Task = require('../models/Task');
+const Bug = require('../models/Bug');
 const User = require('../models/User');
 
 const projectStatuses = ['planning', 'active', 'on_hold', 'completed', 'cancelled'];
@@ -157,6 +158,18 @@ async function updateProject(projectId, updates, currentUser) {
 
   if (!canManageProject(project, currentUser)) {
     throw httpError(403, 'You cannot manage this project');
+  }
+  if (hasOwn(updates, 'key') && updates.key !== project.key) {
+    if (project.ticketCounter > 0) {
+      throw httpError(400, 'Project key cannot be changed after ticket keys are generated');
+    }
+    const [taskCount, bugCount] = await Promise.all([
+      Task.countDocuments({ projectId: project._id }),
+      Bug.countDocuments({ projectId: project._id })
+    ]);
+    if (taskCount > 0 || bugCount > 0) {
+      throw httpError(400, 'Project key cannot be changed after tickets exist');
+    }
   }
 
   const nextStartDate = hasOwn(updates, 'startDate') ? updates.startDate : project.startDate;

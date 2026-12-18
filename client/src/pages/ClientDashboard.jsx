@@ -12,11 +12,13 @@ import api, { parseApiError } from '../api/axios';
 import Layout from '../components/Layout';
 import { PriorityBadge, StatusBadge } from '../components/ui/Badges';
 import Modal from '../components/ui/Modal';
+import TicketKeyBadge from '../components/ui/TicketKeyBadge';
 
 export default function ClientDashboard() {
   const [projects, setProjects] = useState([]);
   const [releases, setReleases] = useState([]);
   const [bugs, setBugs] = useState([]);
+  const [projectTasks, setProjectTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -25,7 +27,8 @@ export default function ClientDashboard() {
     projectId: '',
     title: '',
     description: '',
-    severity: 'medium'
+    severity: 'medium',
+    linkedTaskId: ''
   });
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -69,6 +72,19 @@ export default function ClientDashboard() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!bugForm.projectId) return;
+    let active = true;
+    api.get('/tasks', { params: { projectId: bugForm.projectId } })
+      .then((res) => {
+        if (active) setProjectTasks(res.data?.tasks || []);
+      })
+      .catch(() => {
+        if (active) setProjectTasks([]);
+      });
+    return () => { active = false; };
+  }, [bugForm.projectId]);
+
   async function handleReportBug(event) {
     event.preventDefault();
     setFormError('');
@@ -78,14 +94,16 @@ export default function ClientDashboard() {
         projectId: bugForm.projectId,
         title: bugForm.title.trim(),
         description: bugForm.description.trim(),
-        severity: bugForm.severity
+        severity: bugForm.severity,
+        linkedTaskId: bugForm.linkedTaskId || null
       });
       setBugs((prev) => [res.data.bug, ...prev]);
       setBugForm((prev) => ({
         ...prev,
         title: '',
         description: '',
-        severity: 'medium'
+        severity: 'medium',
+        linkedTaskId: ''
       }));
       setBugModalOpen(false);
     } catch (err) {
@@ -247,6 +265,7 @@ export default function ClientDashboard() {
               <div key={bug._id} className="px-6 py-4 flex items-center justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2 mb-1">
+                    <TicketKeyBadge ticketKey={bug.ticketKey} />
                     <PriorityBadge severity={bug.severity} />
                     <StatusBadge status={bug.status} />
                     {bug.reopenCount > 0 && (
@@ -290,6 +309,21 @@ export default function ClientDashboard() {
               {projects.map((p) => (
                 <option key={p._id} value={p._id}>
                   {p.key} — {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">Linked Task (Optional)</label>
+            <select
+              value={bugForm.linkedTaskId}
+              onChange={(e) => setBugForm((p) => ({ ...p, linkedTaskId: e.target.value }))}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+            >
+              <option value="">None</option>
+              {projectTasks.map((task) => (
+                <option key={task._id} value={task._id}>
+                  {task.ticketKey ? `${task.ticketKey} — ` : ''}{task.title}
                 </option>
               ))}
             </select>

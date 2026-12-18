@@ -4,6 +4,7 @@ const Project = require('../models/Project');
 const Task = require('../models/Task');
 const { canUserAccessProject } = require('../middleware/projectAccess.middleware');
 const { logActivity } = require('./activityLog.service');
+const { generateProjectTicketKey } = require('../utils/ticketKey.util');
 
 const bugStatuses = ['open', 'in_progress', 'resolved', 'closed', 'reopened'];
 const editableBugStatuses = ['open', 'in_progress', 'resolved', 'closed'];
@@ -12,6 +13,7 @@ const bugPopulate = [
   { path: 'projectId', select: 'name key' },
   { path: 'reportedBy', select: 'name email role profile' },
   { path: 'assignedTo', select: 'name email role profile' }
+  , { path: 'linkedTaskId', select: 'title ticketKey status' }
 ];
 
 function httpError(statusCode, message) {
@@ -79,6 +81,7 @@ async function createBug(data, currentUser) {
     }
   }
 
+  const ticket = await generateProjectTicketKey(project._id);
   const bug = await Bug.create({
     title: data.title,
     description: data.description,
@@ -86,7 +89,9 @@ async function createBug(data, currentUser) {
     linkedTaskId: data.linkedTaskId || null,
     reportedBy: currentUser._id,
     assignedTo: data.assignedTo || null,
-    severity: data.severity
+    severity: data.severity,
+    ticketNumber: ticket.ticketNumber,
+    ticketKey: ticket.ticketKey
   });
 
   await logActivity({
@@ -235,4 +240,17 @@ async function reopenBug(bugId, reason, currentUser) {
   return reopenedBug.populate(bugPopulate);
 }
 
-module.exports = { createBug, getBugs, updateBug, reopenBug };
+async function getBugByKey(ticketKey, currentUser) {
+  if (typeof ticketKey !== 'string' || !ticketKey.trim()) {
+    throw httpError(400, 'Ticket key is required');
+  }
+  const bug = await Bug.findOne({ ticketKey: ticketKey.trim().toUpperCase() });
+  if (!bug) throw httpError(404, 'Bug not found');
+  const project = await getProjectForBug(bug);
+  if (!canUserAccessProject(currentUser, project)) {
+    throw httpError(403, 'Access denied for this bug');
+  }
+  return bug.populate(bugPopulate);
+}
+
+module.exports = { createBug, getBugs, updateBug, reopenBug, getBugByKey };

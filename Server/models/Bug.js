@@ -71,6 +71,14 @@ const bugSchema = new mongoose.Schema({
   resolvedAt: {
     type: Date,
     default: null
+  },
+  ticketNumber: { type: Number },
+  ticketKey: {
+    type: String,
+    uppercase: true,
+    trim: true,
+    unique: true,
+    sparse: true
   }
 }, { timestamps: true });
 

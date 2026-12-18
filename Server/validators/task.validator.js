@@ -86,8 +86,24 @@ const updateTaskStatusValidator = [
     .withMessage('Task status is invalid')
 ];
 
+const blockTaskValidator = [
+  param('id')
+    .isMongoId()
+    .withMessage('Task ID must be a valid MongoDB ID'),
+  body('isBlocked')
+    .isBoolean()
+    .withMessage('isBlocked must be a boolean'),
+  body('reason')
+    .optional({ values: 'undefined' })
+    .isString()
+    .trim()
+    .isLength({ max: 500 })
+    .withMessage('Blocker reason must be at most 500 characters')
+];
+
 module.exports = {
   createTaskValidator,
   updateTaskValidator,
-  updateTaskStatusValidator
+  updateTaskStatusValidator,
+  blockTaskValidator
 };

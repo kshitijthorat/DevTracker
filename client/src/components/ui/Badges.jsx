@@ -71,3 +71,25 @@ export function PriorityBadge({ priority, severity, className = '' }) {
   const value = priority ?? severity;
   return <Pill value={value} styleMap={PRIORITY_STYLES} className={className} />;
 }
+
+export function BlockedBadge({ reason }) {
+  return (
+    <span
+      title={reason || 'Task is blocked'}
+      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-800 border border-rose-200"
+    >
+      Blocked
+    </span>
+  );
+}
+
+export function StalledBadge({ hours }) {
+  return (
+    <span
+      title={`${hours || 0}h since status changed`}
+      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-200"
+    >
+      Stalled &gt;48h
+    </span>
+  );
+}

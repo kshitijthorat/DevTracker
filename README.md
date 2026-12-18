@@ -56,6 +56,7 @@ DevTracker/
 5. **Role workspaces:** Admin, Engineering Manager, Developer, and Client dashboards, plus the interactive project workspace.
 6. **Delivery analytics:** DHS calculations, quality/workload analytics, project filtering, and Recharts visualizations.
 7. **Demo seed and documentation:** Interconnected role-based demo data, a reset-and-seed command, and this API, RBAC, analytics, and verification guide.
+8. **Ticket accountability and delivery controls:** Atomic project ticket keys, blocker/stalling signals, shared task status transitions, Definition-of-Done guard, review auto-completion, employee-owned My Impact metrics, and review-queue aging.
 
 ## Setup
 
@@ -72,12 +73,23 @@ Create `Server/.env` using `Server/.env.example` as a starting point. Configure:
 |---|---|
 | `PORT` | Express port; local default is `5000` |
 | `MONGO_URI` | MongoDB connection string |
-| `JWT_SECRET` | Private signing secret; use a strong unique value outside local development |
+| `JWT_SECRET` | Private signing secret; generate 64 random bytes and encode as hex |
 | `JWT_EXPIRES_IN` | JWT lifetime, for example `7d` |
-| `CLIENT_URL` | Allowed browser origin, normally `http://localhost:5173` |
+| `CLIENT_URL` | Comma-separated allowed browser origins; development defaults to `http://localhost:5173` |
 | `NODE_ENV` | Runtime environment |
+| `STALLED_HOURS` | Hours before an active task is considered stalled; default `48` |
+| `REVIEW_SLA_HOURS` | Review aging SLA in hours; default `24` |
 
 Do not commit `Server/.env` or use development secrets in production.
+
+## Security
+
+- Generate `JWT_SECRET` as a unique random value (for example, 64 random bytes encoded as hex). Startup warns about a missing, short, or common placeholder secret in development and refuses to start in production unless the secret is strong enough. Keep the local value in the ignored `Server/.env`; never commit it.
+- `CLIENT_URL` is an explicit comma-separated origin allowlist. Development falls back to `http://localhost:5173` only when it is unset; requests without an `Origin` header are supported for server-to-server clients, while unlisted browser origins receive `403`.
+- Session cookies are `HttpOnly`, `SameSite=Strict`, and `Secure` in production. The API also supports explicit Bearer tokens. This combination plus the strict CORS allowlist is used instead of deprecated `csurf`; no cookie-authenticated cross-site write flow is intended.
+- Helmet supplies the standard security headers, including its default Content Security Policy. A zero-dependency request-body sanitizer removes null bytes, script blocks, and inline HTML event-handler attributes from string values while leaving password fields untouched. React continues to escape rendered text; sanitization is defense in depth, not a substitute for safe rendering.
+- Auth endpoints retain their stricter rate limits. Mutating requests to `/api/tasks`, `/api/bugs`, `/api/reviews`, and `/api/comments` also have a per-IP limit of 120 requests per 15 minutes. Production Morgan logs omit query strings to avoid recording URL tokens or filter values.
+- The backend currently has no binary upload flow, so Multer is not included. MFA is outside the current release scope. Run `npm audit` in both `Server/` and `client/` when updating dependencies.
 
 ### Install and run
 
@@ -103,6 +115,7 @@ The backend defaults to `http://localhost:5000`; Vite defaults to `http://localh
 
 ```bash
 cd Server
+npm run migrate:phase8
 npm run seed
 ```
 
@@ -193,11 +206,14 @@ All routes are mounted under `/api`. Unless marked public, endpoints require a v
 | `PATCH` | `/api/projects/:id` | Admin, owning Manager | Update a project |
 | `DELETE` | `/api/projects/:id` | Admin, owning Manager | Delete a project and its tasks |
 | `GET` | `/api/tasks/my-tasks` | Authenticated | List tasks assigned to the current user |
+| `GET` | `/api/tasks/key/:ticketKey` | Project members | Resolve a task by human-readable ticket key |
 | `GET` | `/api/tasks` | Authenticated; project scoped | List accessible tasks; supports project, status, priority, assignee, and overdue filters |
 | `POST` | `/api/tasks` | Admin, owning Manager | Create a task |
 | `GET` | `/api/tasks/:id` | Project members | Get a task |
 | `PATCH` | `/api/tasks/:id` | Admin, owning Manager | Update task details or assignment |
 | `PATCH` | `/api/tasks/:id/status` | Admin, owning Manager, assigned Developer | Change task status |
+| `PATCH` | `/api/tasks/:id/block` | Admin, owning Manager, assigned Developer | Flag or clear a task blocker; Clients are forbidden |
+| `GET` | `/api/bugs/key/:ticketKey` | Project members | Resolve a bug by human-readable ticket key |
 | `GET` | `/api/bugs` | Authenticated; project scoped | List accessible bugs; supports status, severity, and reopened filters |
 | `POST` | `/api/bugs` | Project members | Report a bug |
 | `PATCH` | `/api/bugs/:id` | Admin, owning Manager, assigned Developer | Update permitted bug fields |
@@ -216,7 +232,9 @@ All routes are mounted under `/api`. Unless marked public, endpoints require a v
 | `GET` | `/api/analytics/dashboard` | Authenticated; role scoped | Portfolio/project delivery metrics and DHS |
 | `GET` | `/api/analytics/projects/:projectId` | Project members | Detailed project DHS and metrics |
 | `GET` | `/api/analytics/workload` | Admin, Manager | Developer workload and overload flags |
-| `GET` | `/api/analytics/quality` | Authenticated; role scoped | Bug reopen/severity, reviews, and release-readiness analytics |
+| `GET` | `/api/analytics/quality` | Authenticated; role scoped | Bug reopen/severity, reviews, release-readiness, and additive review-queue aging analytics |
+| `GET` | `/api/analytics/my-impact?range=30d\|90d\|all` | Developer only | Employee-owned personal impact metrics; `userId` is ignored/rejected and metrics use the current Developer |
+| `GET` | `/api/analytics/my-impact/export?range=30d\|90d\|all` | Developer only | Download itemized personal impact metrics as formula-safe CSV |
 
 ## End-to-End Verification Summary
 
@@ -238,4 +256,10 @@ The seed command is also verified against the current schemas and DHS calculatio
 - Each project has one `managerId`; co-management is not modeled.
 - The app uses REST requests and refreshes rather than WebSockets or push updates.
 - DHS is a heuristic aggregate of current task, bug, and review data. Cold-start projects are explicitly marked `Baseline`; the score should not be treated as an individual performance rating.
-- `npm run seed` clears all documents in the eight application collections before rebuilding the demo dataset. Run it only against a disposable/local database; production mode is refused.
+### Phase 8 RBAC and Completion Rules
+
+- `PATCH /api/tasks/:id/block` allows Admin, the owning project Manager, or the assigned Developer. Clients are forbidden, and a reason is required when setting `isBlocked=true`.
+- `GET /api/analytics/my-impact` and its CSV export allow Developers only. The server always uses `req.user._id`; a `userId` query parameter is ignored and never changes the privacy scope.
+- A task cannot move to `done` while an open linked Bug or open Code Review exists. The API returns `409` with `blockers`, and the UI renders the blocker ticket keys and statuses.
+- Approved reviews can auto-complete only an unblocked task with no remaining open linked bugs/reviews. Sync failures are logged and never fail the review approval response.
+- Ticket keys are shared atomically across tasks and bugs per project. `npm run migrate:phase8` backfills keys and `statusChangedAt`; its second run reports zero modified documents.

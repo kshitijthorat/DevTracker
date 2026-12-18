@@ -18,7 +18,12 @@ const login = forwardAsyncErrors(async (req, res) => {
 });
 
 function logout(req, res) {
-  res.clearCookie('token');
+  res.clearCookie('token', {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/'
+  });
   return res.status(200).json({ success: true, message: 'Logged out successfully' });
 }
 

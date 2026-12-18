@@ -1,7 +1,11 @@
 const mongoose = require('mongoose');
 const Project = require('../models/Project');
 const Task = require('../models/Task');
+const Bug = require('../models/Bug');
+const CodeReview = require('../models/CodeReview');
 const { canUserAccessProject } = require('../middleware/projectAccess.middleware');
+const { logActivity } = require('./activityLog.service');
+const { generateProjectTicketKey } = require('../utils/ticketKey.util');
 
 const taskStatuses = ['todo', 'in_progress', 'in_review', 'done'];
 const taskPriorities = ['low', 'medium', 'high', 'critical'];
@@ -9,6 +13,102 @@ const taskPopulate = [
   { path: 'projectId', select: 'name key' },
   { path: 'assignedTo', select: 'name email profile' }
 ];
+
+const STALLED_HOURS = Number(process.env.STALLED_HOURS) || 48;
+
+function computeTaskStalledMeta(task) {
+  if (
+    task.isBlocked ||
+    !['in_progress', 'in_review'].includes(task.status)
+  ) {
+    return { isStalled: false, stalledHours: 0 };
+  }
+  const reference = task.statusChangedAt || task.updatedAt || task.createdAt;
+  const elapsedHours = (Date.now() - new Date(reference).getTime()) / 3600000;
+  if (!Number.isFinite(elapsedHours) || elapsedHours <= STALLED_HOURS) {
+    return { isStalled: false, stalledHours: 0 };
+  }
+  return { isStalled: true, stalledHours: Number(elapsedHours.toFixed(1)) };
+}
+
+function attachTaskReadMeta(task) {
+  if (!task) return task;
+  const plain = typeof task.toObject === 'function' ? task.toObject() : { ...task };
+  return { ...plain, ...computeTaskStalledMeta(plain) };
+}
+
+async function evaluateTaskCompletion(taskId) {
+  const task = await Task.findById(taskId);
+  if (!task) {
+    throw httpError(404, 'Task not found');
+  }
+  const [bugs, reviews] = await Promise.all([
+    Bug.find({ linkedTaskId: taskId, status: { $in: ['open', 'in_progress', 'reopened'] } })
+      .select('ticketKey title status'),
+    CodeReview.find({ taskId, status: { $in: ['pending', 'changes_requested'] } })
+      .select('ticketKey taskId status')
+  ]);
+  const blockers = [
+    ...bugs.map((bug) => ({
+      type: 'bug',
+      id: bug._id,
+      ticketKey: bug.ticketKey || null,
+      title: bug.title,
+      status: bug.status
+    })),
+    ...reviews.map((review) => ({
+      type: 'review',
+      id: review._id,
+      ticketKey: review.ticketKey || null,
+      title: 'Code review',
+      status: review.status
+    }))
+  ];
+  return { canComplete: blockers.length === 0, blockers };
+}
+
+async function transitionTaskStatus(taskId, newStatus, currentUser, { task: existingTask, skipAuthorization = false } = {}) {
+  if (!taskStatuses.includes(newStatus)) {
+    throw httpError(400, 'Task status is invalid');
+  }
+  const task = existingTask || await Task.findById(taskId);
+  if (!task) throw httpError(404, 'Task not found');
+  const project = await getProjectForTask(task);
+  if (!canUserAccessProject(currentUser, project)) {
+    throw httpError(403, 'Access denied for this task');
+  }
+  const isProjectManager = idsEqual(project.managerId, currentUser._id);
+  const isAssignedDeveloper = currentUser.role === 'developer' && idsEqual(task.assignedTo, currentUser._id);
+  if (!skipAuthorization && currentUser.role !== 'admin' && !isProjectManager && !isAssignedDeveloper) {
+    throw httpError(403, 'You cannot change this task status');
+  }
+  if (task.status === newStatus) {
+    return attachTaskReadMeta(await populateTask(task));
+  }
+  if (newStatus === 'done') {
+    const evaluation = await evaluateTaskCompletion(taskId);
+    if (!evaluation.canComplete) {
+      const error = new Error('Cannot mark task done until linked bugs and code reviews are resolved');
+      error.statusCode = 409;
+      error.blockers = evaluation.blockers;
+      throw error;
+    }
+  }
+  const now = new Date();
+  task.status = newStatus;
+  task.statusChangedAt = now;
+  task.completedAt = newStatus === 'done' ? now : null;
+  await task.save();
+  await logActivity({
+    projectId: project._id,
+    actorId: currentUser._id,
+    action: 'task_status_changed',
+    entityType: 'task',
+    entityId: task._id,
+    metadata: { ticketKey: task.ticketKey, status: newStatus }
+  });
+  return attachTaskReadMeta(await populateTask(task));
+}
 
 function httpError(statusCode, message) {
   const error = new Error(message);
@@ -92,7 +192,7 @@ async function createTask(data, currentUser) {
   }
 
   ensureAssignedMember(project, data.assignedTo);
-
+  const ticket = await generateProjectTicketKey(project._id);
   const task = await Task.create({
     title: data.title,
     description: data.description,
@@ -103,12 +203,23 @@ async function createTask(data, currentUser) {
     status: data.status,
     estimatedHours: data.estimatedHours,
     dueDate: data.dueDate,
-    completedAt: data.status === 'done' ? new Date() : null
+    completedAt: data.status === 'done' ? new Date() : null,
+    ticketNumber: ticket.ticketNumber,
+    ticketKey: ticket.ticketKey,
+    statusChangedAt: new Date()
   });
-  return populateTask(task);
+  await logActivity({
+    projectId: project._id,
+    actorId: currentUser._id,
+    action: 'task_created',
+    entityType: 'task',
+    entityId: task._id,
+    metadata: { ticketKey: task.ticketKey, title: task.title }
+  });
+  return attachTaskReadMeta(await populateTask(task));
 }
 
-async function getTasks(currentUser, { projectId, status, priority, assignedTo, overdue } = {}) {
+async function getTasks(currentUser, { projectId, status, priority, assignedTo, overdue, blocked, stalled } = {}) {
   validateTaskFilters({ status, priority, assignedTo });
 
   const filter = {};
@@ -138,8 +249,17 @@ async function getTasks(currentUser, { projectId, status, priority, assignedTo, 
     filter.status = status ? { $eq: status, $ne: 'done' } : { $ne: 'done' };
     filter.dueDate = { $lt: new Date() };
   }
+  if (blocked === 'true') {
+    filter.isBlocked = true;
+  }
+  if (stalled === 'true') {
+    filter.isBlocked = { $ne: true };
+    filter.status = { $in: ['in_progress', 'in_review'] };
+    filter.statusChangedAt = { $lt: new Date(Date.now() - STALLED_HOURS * 3600000) };
+  }
 
-  return Task.find(filter).populate(taskPopulate);
+  const tasks = await Task.find(filter).populate(taskPopulate);
+  return tasks.map(attachTaskReadMeta);
 }
 
 async function getMyTasks(currentUser, { status } = {}) {
@@ -152,9 +272,10 @@ async function getMyTasks(currentUser, { status } = {}) {
     filter.status = status;
   }
 
-  return Task.find(filter)
+  const tasks = await Task.find(filter)
     .populate({ path: 'projectId', select: 'name key status deadline' })
     .sort({ dueDate: 1 });
+  return tasks.map(attachTaskReadMeta);
 }
 
 async function getTaskById(taskId, currentUser) {
@@ -168,7 +289,20 @@ async function getTaskById(taskId, currentUser) {
     throw httpError(403, 'Access denied for this task');
   }
 
-  return populateTask(task);
+  return attachTaskReadMeta(await populateTask(task));
+}
+
+async function getTaskByKey(ticketKey, currentUser) {
+  if (typeof ticketKey !== 'string' || !ticketKey.trim()) {
+    throw httpError(400, 'Ticket key is required');
+  }
+  const task = await Task.findOne({ ticketKey: ticketKey.trim().toUpperCase() });
+  if (!task) throw httpError(404, 'Task not found');
+  const project = await getProjectForTask(task);
+  if (!canUserAccessProject(currentUser, project)) {
+    throw httpError(403, 'Access denied for this task');
+  }
+  return attachTaskReadMeta(await populateTask(task));
 }
 
 async function updateTask(taskId, updates, currentUser) {
@@ -200,44 +334,62 @@ async function updateTask(taskId, updates, currentUser) {
   }
 
   if (hasOwn(updates, 'status') && updates.status !== task.status) {
-    if (!taskStatuses.includes(updates.status)) {
-      throw httpError(400, 'Task status is invalid');
-    }
-    task.status = updates.status;
-    task.completedAt = updates.status === 'done' ? new Date() : null;
+    return transitionTaskStatus(taskId, updates.status, currentUser, { task });
   }
 
   await task.save();
-  return populateTask(task);
+  return attachTaskReadMeta(await populateTask(task));
 }
 
 async function updateTaskStatus(taskId, status, currentUser) {
-  if (!taskStatuses.includes(status)) {
-    throw httpError(400, 'Task status is invalid');
-  }
+  return transitionTaskStatus(taskId, status, currentUser);
+}
 
+async function setTaskBlocked(taskId, { isBlocked, reason }, currentUser) {
+  if (typeof isBlocked !== 'boolean') {
+    throw httpError(400, 'isBlocked must be a boolean');
+  }
+  if (isBlocked && (typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 500)) {
+    throw httpError(400, 'A blocker reason of 5 to 500 characters is required');
+  }
+  if (currentUser.role === 'client') {
+    throw httpError(403, 'Clients cannot flag task blockers');
+  }
   const task = await Task.findById(taskId);
-  if (!task) {
-    throw httpError(404, 'Task not found');
-  }
-
+  if (!task) throw httpError(404, 'Task not found');
   const project = await getProjectForTask(task);
   if (!canUserAccessProject(currentUser, project)) {
     throw httpError(403, 'Access denied for this task');
   }
-
-  const isProjectManager = idsEqual(project.managerId, currentUser._id);
-  const isAssignedDeveloper = currentUser.role === 'developer' &&
-    idsEqual(task.assignedTo, currentUser._id);
-
-  if (currentUser.role !== 'admin' && !isProjectManager && !isAssignedDeveloper) {
-    throw httpError(403, 'You cannot change this task status');
+  if (task.status === 'done') {
+    throw httpError(400, 'Cannot block a completed task');
   }
-
-  task.status = status;
-  task.completedAt = status === 'done' ? new Date() : null;
+  const isManager = currentUser.role === 'manager' && idsEqual(project.managerId, currentUser._id);
+  const isAssignedDeveloper = currentUser.role === 'developer' && idsEqual(task.assignedTo, currentUser._id);
+  if (currentUser.role !== 'admin' && !isManager && !isAssignedDeveloper) {
+    throw httpError(403, 'You cannot flag this task as blocked');
+  }
+  if (isBlocked) {
+    task.isBlocked = true;
+    task.blockedReason = reason.trim();
+    task.blockedAt = new Date();
+    task.blockedBy = currentUser._id;
+  } else {
+    task.isBlocked = false;
+    task.blockedReason = '';
+    task.blockedAt = null;
+    task.blockedBy = null;
+  }
   await task.save();
-  return populateTask(task);
+  await logActivity({
+    projectId: project._id,
+    actorId: currentUser._id,
+    action: isBlocked ? 'task_blocked' : 'task_unblocked',
+    entityType: 'task',
+    entityId: task._id,
+    metadata: { ticketKey: task.ticketKey, reason: isBlocked ? task.blockedReason : '' }
+  });
+  return attachTaskReadMeta(await populateTask(task));
 }
 
 module.exports = {
@@ -245,6 +397,11 @@ module.exports = {
   getTasks,
   getMyTasks,
   getTaskById,
+  getTaskByKey,
   updateTask,
-  updateTaskStatus
+  updateTaskStatus,
+  transitionTaskStatus,
+  evaluateTaskCompletion,
+  computeTaskStalledMeta,
+  setTaskBlocked
 };

@@ -13,6 +13,7 @@ const {
 const router = express.Router();
 
 router.use(protect);
+router.get('/key/:ticketKey', bugController.getBugByKey);
 router.get('/', ...getBugsValidator, validateRequest, bugController.getBugs);
 router.post('/', ...createBugValidator, validateRequest, bugController.createBug);
 router.patch('/:id', ...updateBugValidator, validateRequest, bugController.updateBug);

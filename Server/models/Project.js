@@ -52,7 +52,8 @@ const projectSchema = new mongoose.Schema({
     enum: ['planning', 'active', 'on_hold', 'completed', 'cancelled'],
     default: 'planning',
     required: true
-  }
+  },
+  ticketCounter: { type: Number, default: 0, min: 0 }
 }, { timestamps: true });
 
 projectSchema.index({ managerId: 1, status: 1 });
