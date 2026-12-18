@@ -7,12 +7,19 @@ const userController = require('../controllers/user.controller');
 const {
   createUserValidator,
   updateUserValidator,
-  updateUserStatusValidator
+  updateUserStatusValidator,
+  updateMyOnboardingValidator
 } = require('../validators/user.validator');
 
 const router = express.Router();
 
 router.use(protect);
+router.patch(
+  '/me/onboarding',
+  ...updateMyOnboardingValidator,
+  validateRequest,
+  userController.updateMyOnboarding
+);
 router.get('/', authorizeRoles('admin', 'manager'), userController.getUsers);
 router.get('/:id', authorizeRoles('admin'), userController.getUser);
 router.post(

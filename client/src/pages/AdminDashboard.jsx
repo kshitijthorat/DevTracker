@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import api, { parseApiError } from '../api/axios';
 import Layout from '../components/Layout';
+import EmptyState from '../onboarding/EmptyState';
 import { RoleBadge, StatusBadge } from '../components/ui/Badges';
 import Modal from '../components/ui/Modal';
 import { useAuth } from '../context/AuthContext';
@@ -168,7 +169,11 @@ export default function AdminDashboard() {
       )}
 
       {/* KPI Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      <section
+        data-tour="admin-overview"
+        data-tour-ready={loading ? 'false' : 'true'}
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8"
+      >
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm font-medium text-slate-500">Total Users</span>
@@ -202,6 +207,7 @@ export default function AdminDashboard() {
       {/* User Management Table */}
       <section
         id="users"
+        data-tour="admin-users"
         className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden mb-8"
       >
         <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -261,9 +267,17 @@ export default function AdminDashboard() {
         {loading ? (
           <div className="p-10 text-center text-sm text-slate-500">Loading users...</div>
         ) : filteredUsers.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-500">
-            No users match your current filters.
-          </div>
+          <EmptyState
+            message="No users match the current search and filters."
+            primaryAction={{
+              label: 'Clear filters',
+              onClick: () => {
+                setSearchTerm('');
+                setRoleFilter('');
+                setStatusFilter('');
+              }
+            }}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -321,6 +335,7 @@ export default function AdminDashboard() {
                       </td>
                       <td className="px-6 py-3.5 text-right">
                         <button
+                          data-tour={isSelf ? 'admin-self-deactivation' : undefined}
                           type="button"
                           disabled={isSelf || isBusy}
                           onClick={() => handleToggleStatus(item)}
@@ -354,6 +369,7 @@ export default function AdminDashboard() {
       {/* Organization Projects */}
       <section
         id="projects"
+        data-tour="admin-all-projects"
         className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden"
       >
         <div className="px-6 py-4 border-b border-slate-200">
@@ -361,7 +377,7 @@ export default function AdminDashboard() {
           <p className="text-xs text-slate-500">Open any project to inspect delivery details</p>
         </div>
         {projects.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">No projects found.</div>
+          <EmptyState message="There are no projects in the organization yet." />
         ) : (
           <div className="divide-y divide-slate-200">
             {projects.map((project) => (

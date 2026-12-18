@@ -6,6 +6,7 @@ const Release = require('../models/Release');
 const Task = require('../models/Task');
 const User = require('../models/User');
 const { canUserAccessProject } = require('../middleware/projectAccess.middleware');
+const { getFlowMetrics } = require('./flowMetrics.service');
 const STALLED_HOURS = Number(process.env.STALLED_HOURS) || 48;
 
 function httpError(statusCode, message) {
@@ -205,7 +206,7 @@ async function resolveScopedProjects(currentUser, projectId) {
 /**
  * Aggregates overview delivery metrics and per-project DHS across accessible projects.
  */
-async function getDashboardAnalytics(currentUser) {
+async function getDashboardAnalytics(currentUser, { range = '90d' } = {}) {
   const projects = await getAccessibleProjects(currentUser);
   const perProjectResults = await Promise.all(
     projects.map(async (project) => {
@@ -307,6 +308,7 @@ async function getDashboardAnalytics(currentUser) {
     totalCompletedReviews === 0
       ? 0
       : Number((totalTurnaroundSum / totalCompletedReviews).toFixed(2));
+  const flow = await getFlowMetrics(projectSummaries.map((project) => project._id), range);
 
   return {
     overview: {
@@ -329,20 +331,25 @@ async function getDashboardAnalytics(currentUser) {
       pendingReviews,
       avgReviewTurnaroundHours
     },
-    projects: projectSummaries
+    projects: projectSummaries,
+    flow
   };
 }
 
 /**
  * Returns detailed project metadata and DHS calculation for a single accessible project.
  */
-async function getProjectAnalytics(projectId, currentUser) {
+async function getProjectAnalytics(projectId, currentUser, { range = '90d' } = {}) {
   const [project] = await resolveScopedProjects(currentUser, projectId);
-  const dhsData = await calculateProjectDHS(project._id);
+  const [dhsData, flow] = await Promise.all([
+    calculateProjectDHS(project._id),
+    getFlowMetrics([project._id], range)
+  ]);
 
   return {
     project,
-    ...dhsData
+    ...dhsData,
+    flow
   };
 }
 

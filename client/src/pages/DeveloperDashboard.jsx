@@ -11,6 +11,9 @@ import {
 } from 'lucide-react';
 import api, { parseApiError } from '../api/axios';
 import Layout from '../components/Layout';
+import EmptyState from '../onboarding/EmptyState';
+import GettingStartedChecklist from '../onboarding/GettingStartedChecklist';
+import InfoTip from '../onboarding/InfoTip';
 import { BlockedBadge, PriorityBadge, StalledBadge, StatusBadge } from '../components/ui/Badges';
 import TicketKeyBadge from '../components/ui/TicketKeyBadge';
 import Modal from '../components/ui/Modal';
@@ -18,6 +21,13 @@ import { useAuth } from '../context/AuthContext';
 
 const TASK_STATUSES = ['todo', 'in_progress', 'in_review', 'done'];
 const EDITABLE_BUG_STATUSES = ['open', 'in_progress', 'resolved', 'closed'];
+
+function describeBlocker(blocker) {
+  if (blocker.type === 'criteria') {
+    return `Acceptance criteria (${blocker.unmetCount} unmet): ${blocker.unmet.join(', ')}`;
+  }
+  return `${blocker.ticketKey || blocker.type} — ${blocker.title} (${blocker.status})`;
+}
 
 export default function DeveloperDashboard() {
   const { user } = useAuth();
@@ -96,6 +106,9 @@ export default function DeveloperDashboard() {
         String(rev.reviewerId?._id || rev.reviewerId) === String(user?._id)
     );
   }, [reviews, user]);
+  const firstBlockerTaskIndex = tasks.findIndex(
+    (task) => !task.isBlocked && task.status !== 'done'
+  );
 
   async function handleTaskStatusChange(taskId, status) {
     setBusyId(taskId);
@@ -107,7 +120,7 @@ export default function DeveloperDashboard() {
       const parsed = parseApiError(err, 'Failed to update task status.');
       const blockers = err?.response?.data?.blockers;
       if (err?.response?.status === 409 && Array.isArray(blockers)) {
-        setError(`${parsed.message}: ${blockers.map((b) => `${b.ticketKey || b.type} — ${b.title} (${b.status})`).join('; ')}`);
+        setError(`${parsed.message}: ${blockers.map(describeBlocker).join('; ')}`);
       } else {
         setError(parsed.message);
       }
@@ -189,11 +202,20 @@ export default function DeveloperDashboard() {
         </div>
       )}
 
+      <GettingStartedChecklist
+        role="developer"
+        loading={loading}
+        data={{ tasks, bugs: assignedBugs, reviews: pendingReviews, impact }}
+      />
+
       {impact && (
-        <section className="mb-8 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+        <section data-tour="developer-impact" className="mb-8 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">My Impact</h2>
+              <div className="flex items-center gap-1">
+                <h2 className="text-base font-semibold text-slate-900">My Impact</h2>
+                <InfoTip termId="My Impact" />
+              </div>
               <p className="text-xs text-slate-500">Personal delivery summary</p>
             </div>
             <div className="flex items-center gap-2">
@@ -240,7 +262,11 @@ export default function DeveloperDashboard() {
       )}
 
       {/* Summary Row */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+      <section
+        data-tour="developer-summary"
+        data-tour-ready={loading ? 'false' : 'true'}
+        className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8"
+      >
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-medium text-slate-500">My Tasks</span>
@@ -267,6 +293,7 @@ export default function DeveloperDashboard() {
       {/* My Assigned Tasks */}
       <section
         id="tasks"
+        data-tour="developer-tasks"
         className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden mb-8"
       >
         <div className="px-6 py-4 border-b border-slate-200">
@@ -275,9 +302,7 @@ export default function DeveloperDashboard() {
         {loading ? (
           <div className="p-8 text-center text-sm text-slate-500">Loading tasks...</div>
         ) : tasks.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            No tasks currently assigned to you.
-          </div>
+        <EmptyState message="No tasks are currently assigned to you. Ask your Manager to assign work to your project team." />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -291,10 +316,13 @@ export default function DeveloperDashboard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
-                {tasks.map((task) => (
+                {tasks.map((task, index) => (
                   <tr key={task._id} className="hover:bg-slate-50/70">
                     <td className="px-6 py-3.5">
-                      <div className="font-medium text-slate-900 flex items-center gap-2">
+                      <div
+                        data-tour={index === 0 ? 'developer-task-ticket' : undefined}
+                        className="font-medium text-slate-900 flex items-center gap-2"
+                      >
                         <TicketKeyBadge ticketKey={task.ticketKey} />
                         <span>{task.title}</span>
                         {task.isBlocked ? (
@@ -330,6 +358,7 @@ export default function DeveloperDashboard() {
                     </td>
                     <td className="px-6 py-3.5">
                       <select
+                        data-tour={index === 0 ? 'developer-task-status' : undefined}
                         aria-label={`Status for ${task.title}`}
                         value={task.status}
                         disabled={busyId === task._id}
@@ -342,16 +371,22 @@ export default function DeveloperDashboard() {
                           </option>
                         ))}
                       </select>
-                      {(task.isBlocked || task.status !== 'done') && <button
-                        type="button"
-                        onClick={() => {
-                          setBlockReason(task.blockedReason || '');
-                          setBlockTarget(task);
-                        }}
-                        className="ml-2 px-2 py-1 rounded-lg border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50"
-                      >
-                        {task.isBlocked ? 'Unblock' : 'Flag Blocker'}
-                      </button>}
+                      {(task.isBlocked || task.status !== 'done') && (
+                        <span className="ml-2 inline-flex items-center gap-1">
+                          <button
+                            data-tour={index === firstBlockerTaskIndex ? 'developer-flag-blocker' : undefined}
+                            type="button"
+                            onClick={() => {
+                              setBlockReason(task.blockedReason || '');
+                              setBlockTarget(task);
+                            }}
+                            className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50"
+                          >
+                            {task.isBlocked ? 'Unblock' : 'Flag Blocker'}
+                          </button>
+                          {!task.isBlocked && <InfoTip termId="Flag blocker" showHint={index === firstBlockerTaskIndex} />}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -371,9 +406,7 @@ export default function DeveloperDashboard() {
             <h2 className="text-base font-semibold text-slate-900">Assigned Bugs</h2>
           </div>
           {assignedBugs.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              No bugs assigned to you.
-            </div>
+            <EmptyState message="No bugs are assigned to you right now." />
           ) : (
             <div className="divide-y divide-slate-200">
               {assignedBugs.map((bug) => (
@@ -384,9 +417,12 @@ export default function DeveloperDashboard() {
                       <PriorityBadge severity={bug.severity} />
                       <StatusBadge status={bug.status} />
                       {bug.reopenCount > 0 && (
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-200">
-                          Reopened ×{bug.reopenCount}
-                        </span>
+                        <>
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-200">
+                            Reopened ×{bug.reopenCount}
+                          </span>
+                          <InfoTip termId="Reopen count" />
+                        </>
                       )}
                     </div>
                     <p className="font-medium text-sm text-slate-900">{bug.title}</p>
@@ -425,14 +461,13 @@ export default function DeveloperDashboard() {
           className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden"
         >
           <div className="px-6 py-4 border-b border-slate-200">
-            <h2 className="text-base font-semibold text-slate-900">
-              Pending Code Reviews
-            </h2>
+            <div className="flex items-center gap-1">
+              <h2 className="text-base font-semibold text-slate-900">Pending Code Reviews</h2>
+              <InfoTip termId="Review queue" />
+            </div>
           </div>
           {pendingReviews.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              No pending reviews awaiting your decision.
-            </div>
+            <EmptyState message="No pending reviews are awaiting your decision." />
           ) : (
             <div className="divide-y divide-slate-200">
               {pendingReviews.map((review) => (
@@ -496,9 +531,7 @@ export default function DeveloperDashboard() {
           <h2 className="text-base font-semibold text-slate-900">My Projects</h2>
         </div>
         {projects.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-            You are not assigned to any projects yet.
-          </div>
+          <EmptyState message="You are not assigned to a project yet. Ask your Manager to add you to a project team." className="rounded-2xl border border-slate-200 bg-white" />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {projects.map((project) => (

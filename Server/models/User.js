@@ -1,6 +1,13 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
+const onboardingSchema = new mongoose.Schema({
+  toursCompleted: { type: [String], default: [] },
+  toursDismissed: { type: [String], default: [] },
+  checklistDismissed: { type: Boolean, default: false },
+  helpHintsEnabled: { type: Boolean, default: true }
+}, { _id: false });
+
 const userSchema = new mongoose.Schema({
   name: {
     type: String,
@@ -37,6 +44,10 @@ const userSchema = new mongoose.Schema({
     designation: { type: String, trim: true, maxlength: 60, default: '' },
     department: { type: String, trim: true, maxlength: 60, default: '' },
     avatarInitials: { type: String, trim: true, maxlength: 3, default: '' }
+  },
+  onboarding: {
+    type: onboardingSchema,
+    default: () => ({})
   }
 }, { timestamps: true });
 

@@ -10,11 +10,16 @@ import {
 } from 'lucide-react';
 import api, { parseApiError } from '../api/axios';
 import Layout from '../components/Layout';
+import EmptyState from '../onboarding/EmptyState';
+import GettingStartedChecklist from '../onboarding/GettingStartedChecklist';
+import InfoTip from '../onboarding/InfoTip';
 import { PriorityBadge, StatusBadge } from '../components/ui/Badges';
 import Modal from '../components/ui/Modal';
 import TicketKeyBadge from '../components/ui/TicketKeyBadge';
+import { useAuth } from '../context/AuthContext';
 
 export default function ClientDashboard() {
+  const { user } = useAuth();
   const [projects, setProjects] = useState([]);
   const [releases, setReleases] = useState([]);
   const [bugs, setBugs] = useState([]);
@@ -125,24 +130,36 @@ export default function ClientDashboard() {
         </div>
       )}
 
+      <GettingStartedChecklist
+        role="client"
+        loading={loading}
+        data={{ projects, releases, bugs, userId: user?._id }}
+      />
+
       {/* Sponsored Projects */}
-      <div className="flex items-center justify-between mb-4">
+      <div
+        data-tour="client-projects"
+        data-tour-ready={loading ? 'false' : 'true'}
+        className="flex items-center justify-between mb-4"
+      >
         <div className="flex items-center gap-2">
           <FolderKanban className="w-5 h-5 text-indigo-600" />
           <h2 className="text-lg font-semibold text-slate-900">Sponsored Projects</h2>
         </div>
-        <button
-          type="button"
-          disabled={projects.length === 0}
-          onClick={() => {
-            setFormError('');
-            setBugModalOpen(true);
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold transition-colors cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Report Issue / Bug</span>
-        </button>
+        {projects.length > 0 && (
+          <button
+            data-tour="client-report-bug"
+            type="button"
+            onClick={() => {
+              setFormError('');
+              setBugModalOpen(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Report Issue / Bug</span>
+          </button>
+        )}
       </div>
 
       {loading ? (
@@ -150,8 +167,8 @@ export default function ClientDashboard() {
           Loading portal data...
         </div>
       ) : projects.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500 mb-8">
-          No sponsored projects assigned to your account.
+        <div data-tour="client-project-card" className="mb-8 rounded-2xl border border-slate-200 bg-white">
+          <EmptyState message="No projects are sponsored by your account yet. Ask your project contact to add you as the client sponsor." />
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-8">
@@ -159,6 +176,7 @@ export default function ClientDashboard() {
             <Link
               key={project._id}
               to={`/projects/${project._id}`}
+              data-tour="client-project-card"
               className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-indigo-300 hover:shadow-md transition-all"
             >
               <div className="flex items-center justify-between mb-2.5">
@@ -181,16 +199,16 @@ export default function ClientDashboard() {
       {/* Releases & Readiness */}
       <section
         id="releases"
+        data-tour="client-releases"
         className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden mb-8"
       >
         <div className="px-6 py-4 border-b border-slate-200 flex items-center gap-2">
           <PackageCheck className="w-5 h-5 text-emerald-600" />
           <h2 className="text-base font-semibold text-slate-900">Releases & Readiness</h2>
+          <InfoTip termId="Release readiness" />
         </div>
         {releases.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            No releases published for your projects yet.
-          </div>
+          <EmptyState message="No releases have been published for your sponsored projects yet. Your project team manages release plans." />
         ) : (
           <div className="divide-y divide-slate-200">
             {releases.map((rel) => {
@@ -226,6 +244,7 @@ export default function ClientDashboard() {
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       {snap.isReady ? 'Ready for Release' : 'Pending Gates'}
                     </span>
+                    <InfoTip termId="Release readiness" />
                     <span className="text-slate-600">
                       Critical Bugs: <strong>{snap.openCriticalBugs ?? 0}</strong>
                     </span>
@@ -256,9 +275,13 @@ export default function ClientDashboard() {
           <h2 className="text-base font-semibold text-slate-900">Project Issues & Bugs</h2>
         </div>
         {bugs.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            No issues reported yet.
-          </div>
+          <EmptyState
+            message="No bugs have been reported for your projects yet."
+            primaryAction={projects.length > 0 ? {
+              label: 'Report an issue',
+              onClick: () => setBugModalOpen(true)
+            } : undefined}
+          />
         ) : (
           <div className="divide-y divide-slate-200">
             {bugs.map((bug) => (
@@ -269,9 +292,12 @@ export default function ClientDashboard() {
                     <PriorityBadge severity={bug.severity} />
                     <StatusBadge status={bug.status} />
                     {bug.reopenCount > 0 && (
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-200">
-                        Reopened ×{bug.reopenCount}
-                      </span>
+                      <>
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-200">
+                          Reopened ×{bug.reopenCount}
+                        </span>
+                        <InfoTip termId="Reopen count" />
+                      </>
                     )}
                   </div>
                   <p className="text-sm font-medium text-slate-900">{bug.title}</p>

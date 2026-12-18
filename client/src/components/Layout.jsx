@@ -1,53 +1,63 @@
-import { useState } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
-  Bug,
-  FolderKanban,
-  GitPullRequest,
   LayoutDashboard,
   LogOut,
   Menu,
-  PackageCheck,
   ShieldCheck,
-  Users,
   X,
   Zap
 } from 'lucide-react';
 import { getRoleHomePath, useAuth } from '../context/AuthContext';
 import { RoleBadge } from './ui/Badges';
+import NotificationBell from './NotificationBell';
+import HelpMenu from '../onboarding/HelpMenu';
+import useTour from '../onboarding/useTour';
 
 const ROLE_NAV_ITEMS = {
   admin: [
     { label: 'Admin Console', to: '/admin', icon: ShieldCheck, end: true },
-    { label: 'Delivery Analytics', to: '/analytics', icon: BarChart3, end: true },
-    { label: 'Users & Access', to: '/admin#users', icon: Users, end: false },
-    { label: 'Projects', to: '/admin#projects', icon: FolderKanban, end: false }
+    { label: 'Delivery Analytics', to: '/analytics', icon: BarChart3, end: true }
   ],
   manager: [
     { label: 'Manager Workspace', to: '/manager', icon: LayoutDashboard, end: true },
-    { label: 'Delivery Analytics', to: '/analytics', icon: BarChart3, end: true },
-    { label: 'Managed Projects', to: '/manager#projects', icon: FolderKanban, end: false }
+    { label: 'Delivery Analytics', to: '/analytics', icon: BarChart3, end: true }
   ],
   developer: [
     { label: 'Developer Workbench', to: '/developer', icon: LayoutDashboard, end: true },
-    { label: 'Delivery Analytics', to: '/analytics', icon: BarChart3, end: true },
-    { label: 'Assigned Tasks', to: '/developer#tasks', icon: FolderKanban, end: false },
-    { label: 'Assigned Bugs', to: '/developer#bugs', icon: Bug, end: false },
-    { label: 'Code Reviews', to: '/developer#reviews', icon: GitPullRequest, end: false }
+    { label: 'Delivery Analytics', to: '/analytics', icon: BarChart3, end: true }
   ],
   client: [
     { label: 'Client Portal', to: '/client', icon: LayoutDashboard, end: true },
-    { label: 'Delivery Analytics', to: '/analytics', icon: BarChart3, end: true },
-    { label: 'Releases', to: '/client#releases', icon: PackageCheck, end: false },
-    { label: 'Reported Issues', to: '/client#bugs', icon: Bug, end: false }
+    { label: 'Delivery Analytics', to: '/analytics', icon: BarChart3, end: true }
   ]
 };
 
 export default function Layout({ title, subtitle, children }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { pathname } = location;
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const tourId = pathname.startsWith('/projects/')
+    ? 'project-workspace'
+    : pathname === '/analytics'
+      ? 'analytics'
+      : pathname === getRoleHomePath(user?.role)
+        ? `welcome-${user?.role}`
+        : null;
+  const replayRequested = location.state?.replayTour === tourId;
+  const { hasTour, isActive, start: startTour } = useTour(tourId, { replayRequested });
+
+  useEffect(() => {
+    if (replayRequested && isActive) {
+      navigate(`${location.pathname}${location.search}${location.hash}`, {
+        replace: true,
+        state: null
+      });
+    }
+  }, [isActive, location.hash, location.pathname, location.search, navigate, replayRequested]);
 
   const navItems = ROLE_NAV_ITEMS[user?.role] || [
     { label: 'Dashboard', to: getRoleHomePath(user?.role), icon: LayoutDashboard, end: true }
@@ -61,16 +71,12 @@ export default function Layout({ title, subtitle, children }) {
   const sidebarContent = (
     <div className="flex flex-col h-full bg-slate-900 text-slate-100">
       <div className="flex items-center justify-between px-5 h-16 border-b border-slate-800">
-        <NavLink
-          to={getRoleHomePath(user?.role)}
-          className="flex items-center gap-2.5 text-white font-bold tracking-tight text-lg"
-          onClick={() => setSidebarOpen(false)}
-        >
+        <div className="flex items-center gap-2.5 text-white font-bold tracking-tight text-lg">
           <span className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center shadow-sm">
             <Zap className="w-4 h-4 text-white" />
           </span>
           <span>DevTrack</span>
-        </NavLink>
+        </div>
         <button
           type="button"
           onClick={() => setSidebarOpen(false)}
@@ -81,27 +87,28 @@ export default function Layout({ title, subtitle, children }) {
         </button>
       </div>
 
-      <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
+      <nav data-tour="role-navigation" className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
         <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
           Workspace
         </p>
         {navItems.map((item) => {
           const Icon = item.icon;
-          const isHashLink = item.to.includes('#');
           return (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.end}
               onClick={() => setSidebarOpen(false)}
-              className={({ isActive }) => {
-                const highlighted = isActive && !isHashLink;
-                return `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-                  highlighted
+              data-tour={item.to === '/analytics'
+                ? (user?.role === 'client' ? 'client-analytics-navigation' : 'analytics-navigation')
+                : undefined}
+              className={({ isActive }) =>
+                `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                  isActive
                     ? 'bg-indigo-600 text-white shadow-sm'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-                }`;
-              }}
+                }`
+              }
             >
               <Icon className="w-4 h-4 shrink-0" />
               <span>{item.label}</span>
@@ -153,6 +160,7 @@ export default function Layout({ title, subtitle, children }) {
               onClick={() => setSidebarOpen(true)}
               className="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100"
               aria-label="Open navigation"
+              data-tour="role-navigation"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -169,6 +177,8 @@ export default function Layout({ title, subtitle, children }) {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
+            <HelpMenu hasTour={hasTour} onTakeTour={startTour} />
+            <NotificationBell />
             <div className="hidden sm:flex items-center gap-2">
               <span className="text-sm font-medium text-slate-700">{user?.name}</span>
               <RoleBadge role={user?.role} />

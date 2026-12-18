@@ -8,7 +8,11 @@ const {
   createTaskValidator,
   updateTaskValidator,
   updateTaskStatusValidator,
-  blockTaskValidator
+  blockTaskValidator,
+  getTasksValidator,
+  addAcceptanceCriterionValidator,
+  updateAcceptanceCriterionValidator,
+  deleteAcceptanceCriterionValidator
 } = require('../validators/task.validator');
 
 const router = express.Router();
@@ -16,7 +20,7 @@ const router = express.Router();
 router.use(protect);
 router.get('/my-tasks', taskController.getMyTasks);
 router.get('/key/:ticketKey', taskController.getTaskByKey);
-router.get('/', taskController.getTasks);
+router.get('/', ...getTasksValidator, validateRequest, taskController.getTasks);
 router.post(
   '/',
   authorizeRoles('admin', 'manager'),
@@ -25,6 +29,24 @@ router.post(
   taskController.createTask
 );
 router.get('/:id', taskController.getTask);
+router.post(
+  '/:id/criteria',
+  ...addAcceptanceCriterionValidator,
+  validateRequest,
+  taskController.addAcceptanceCriterion
+);
+router.patch(
+  '/:id/criteria/:criterionId',
+  ...updateAcceptanceCriterionValidator,
+  validateRequest,
+  taskController.updateAcceptanceCriterion
+);
+router.delete(
+  '/:id/criteria/:criterionId',
+  ...deleteAcceptanceCriterionValidator,
+  validateRequest,
+  taskController.deleteAcceptanceCriterion
+);
 router.patch(
   '/:id/block',
   ...blockTaskValidator,

@@ -4,6 +4,7 @@ const Project = require('../models/Project');
 const Task = require('../models/Task');
 const { canUserAccessProject } = require('../middleware/projectAccess.middleware');
 const { logActivity } = require('./activityLog.service');
+const { notify } = require('./notification.service');
 const { generateProjectTicketKey } = require('../utils/ticketKey.util');
 
 const bugStatuses = ['open', 'in_progress', 'resolved', 'closed', 'reopened'];
@@ -15,6 +16,10 @@ const bugPopulate = [
   { path: 'assignedTo', select: 'name email role profile' }
   , { path: 'linkedTaskId', select: 'title ticketKey status' }
 ];
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function httpError(statusCode, message) {
   const error = new Error(message);
@@ -102,16 +107,37 @@ async function createBug(data, currentUser) {
     entityId: bug._id,
     metadata: { title: bug.title, severity: bug.severity }
   });
+  notify({
+    recipientIds: bug.assignedTo ? [bug.assignedTo] : [project.managerId],
+    actorId: currentUser._id,
+    type: 'bug_reported',
+    message: `${bug.ticketKey} was reported: ${bug.title}`,
+    entityType: 'bug',
+    entityId: bug._id,
+    projectId: project._id,
+    ticketKey: bug.ticketKey
+  });
 
   return bug.populate(bugPopulate);
 }
 
-async function getBugs(currentUser, { projectId, status, severity, reopenedOnly } = {}) {
+async function getBugs(currentUser, {
+  projectId,
+  status,
+  severity,
+  reopenedOnly,
+  q,
+  page,
+  limit
+} = {}) {
   if (status !== undefined && status !== '' && !bugStatuses.includes(status)) {
     throw httpError(400, 'Bug status is invalid');
   }
   if (severity !== undefined && severity !== '' && !bugSeverities.includes(severity)) {
     throw httpError(400, 'Bug severity is invalid');
+  }
+  if (q !== undefined && (typeof q !== 'string' || q.length > 100)) {
+    throw httpError(400, 'Search query must be a string of at most 100 characters');
   }
 
   const filter = {};
@@ -137,8 +163,31 @@ async function getBugs(currentUser, { projectId, status, severity, reopenedOnly 
   if (reopenedOnly === 'true') {
     filter.reopenCount = { $gt: 0 };
   }
+  const search = typeof q === 'string' ? q.trim() : '';
+  if (search) {
+    const escaped = escapeRegExp(search);
+    filter.$or = [
+      { ticketKey: { $regex: `^${escaped}`, $options: 'i' } },
+      { title: { $regex: escaped, $options: 'i' } }
+    ];
+  }
 
-  return Bug.find(filter).populate(bugPopulate).sort({ createdAt: -1 });
+  const paginated = page !== undefined || limit !== undefined;
+  const currentPage = page === undefined ? 1 : Number(page);
+  const pageSize = limit === undefined ? 25 : Number(limit);
+  if (
+    !Number.isInteger(currentPage) || currentPage < 1 ||
+    !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100
+  ) {
+    throw httpError(400, 'Page must be positive and limit must be between 1 and 100');
+  }
+
+  const total = await Bug.countDocuments(filter);
+  let bugQuery = Bug.find(filter).populate(bugPopulate).sort({ createdAt: -1, _id: -1 });
+  if (paginated) {
+    bugQuery = bugQuery.skip((currentPage - 1) * pageSize).limit(pageSize);
+  }
+  return { bugs: await bugQuery, total };
 }
 
 async function updateBug(bugId, updates, currentUser) {
@@ -176,6 +225,7 @@ async function updateBug(bugId, updates, currentUser) {
     bug.severity = updates.severity;
   }
 
+  const previousAssignee = bug.assignedTo;
   if (Object.prototype.hasOwnProperty.call(updates, 'assignedTo')) {
     ensureBugAssignee(project, updates.assignedTo);
     bug.assignedTo = updates.assignedTo || null;
@@ -190,6 +240,18 @@ async function updateBug(bugId, updates, currentUser) {
     entityId: bug._id,
     metadata: { status: bug.status, severity: bug.severity }
   });
+  if (bug.assignedTo && !idsEqual(previousAssignee, bug.assignedTo)) {
+    notify({
+      recipientIds: [bug.assignedTo],
+      actorId: currentUser._id,
+      type: 'bug_assigned',
+      message: `${bug.ticketKey} was assigned to you: ${bug.title}`,
+      entityType: 'bug',
+      entityId: bug._id,
+      projectId: project._id,
+      ticketKey: bug.ticketKey
+    });
+  }
   return bug.populate(bugPopulate);
 }
 
@@ -236,6 +298,16 @@ async function reopenBug(bugId, reason, currentUser) {
     entityType: 'bug',
     entityId: reopenedBug._id,
     metadata: { reason: reason.trim(), reopenCount: reopenedBug.reopenCount }
+  });
+  notify({
+    recipientIds: [reopenedBug.assignedTo, project.managerId],
+    actorId: currentUser._id,
+    type: 'bug_reopened',
+    message: `${reopenedBug.ticketKey} was reopened: ${reopenedBug.title}`,
+    entityType: 'bug',
+    entityId: reopenedBug._id,
+    projectId: project._id,
+    ticketKey: reopenedBug.ticketKey
   });
   return reopenedBug.populate(bugPopulate);
 }

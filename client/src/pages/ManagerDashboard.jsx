@@ -9,6 +9,9 @@ import {
 } from 'lucide-react';
 import api, { parseApiError } from '../api/axios';
 import Layout from '../components/Layout';
+import EmptyState from '../onboarding/EmptyState';
+import GettingStartedChecklist from '../onboarding/GettingStartedChecklist';
+import InfoTip from '../onboarding/InfoTip';
 import { StatusBadge } from '../components/ui/Badges';
 import Modal from '../components/ui/Modal';
 import TicketKeyBadge from '../components/ui/TicketKeyBadge';
@@ -36,6 +39,8 @@ export default function ManagerDashboard() {
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [attentionTasks, setAttentionTasks] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [releases, setReleases] = useState([]);
   const [reviewQueue, setReviewQueue] = useState(null);
 
   useEffect(() => {
@@ -43,18 +48,22 @@ export default function ManagerDashboard() {
 
     async function loadData() {
       try {
-        const [projRes, devRes, clientRes, taskRes, qualityRes] = await Promise.all([
+        const [projRes, devRes, clientRes, taskRes, qualityRes, releaseRes] = await Promise.all([
           api.get('/projects'),
           api.get('/users?role=developer&isActive=true'),
           api.get('/users?role=client&isActive=true'),
           api.get('/tasks'),
-          api.get('/analytics/quality')
+          api.get('/analytics/quality'),
+          api.get('/releases')
         ]);
         if (active) {
           setProjects(projRes.data?.projects || []);
           setDevelopers(devRes.data?.users || []);
           setClients(clientRes.data?.users || []);
-          setAttentionTasks((taskRes.data?.tasks || []).filter((task) => task.isBlocked || task.isStalled));
+          const loadedTasks = taskRes.data?.tasks || [];
+          setTasks(loadedTasks);
+          setAttentionTasks(loadedTasks.filter((task) => task.isBlocked || task.isStalled));
+          setReleases(releaseRes.data?.releases || []);
           setReviewQueue(qualityRes.data?.reviewQueue || null);
           setError('');
         }
@@ -138,8 +147,18 @@ export default function ManagerDashboard() {
         </div>
       )}
 
+      <GettingStartedChecklist
+        role="manager"
+        loading={loading}
+        data={{ projects, tasks, releases }}
+      />
+
       {/* Summary Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+      <section
+        data-tour="manager-overview"
+        data-tour-ready={loading ? 'false' : 'true'}
+        className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8"
+      >
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm font-medium text-slate-500">Managed Projects</span>
@@ -164,7 +183,7 @@ export default function ManagerDashboard() {
       </section>
 
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-8">
-        <div className="bg-white rounded-2xl border border-slate-200 p-5">
+        <div data-tour="manager-attention" className="bg-white rounded-2xl border border-slate-200 p-5">
           <h2 className="text-base font-semibold text-slate-900 mb-3">Needs Attention</h2>
           {attentionTasks.length === 0 ? (
             <p className="text-sm text-slate-500">No blocked or stalled tasks.</p>
@@ -182,8 +201,11 @@ export default function ManagerDashboard() {
             </div>
           )}
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-5">
-          <h2 className="text-base font-semibold text-slate-900 mb-3">Review Queue Aging</h2>
+        <div data-tour="manager-review-queue" className="bg-white rounded-2xl border border-slate-200 p-5">
+          <div className="mb-3 flex items-center gap-1">
+            <h2 className="text-base font-semibold text-slate-900">Review Queue Aging</h2>
+            <InfoTip termId="Review queue" />
+          </div>
           <div className="grid grid-cols-3 gap-2 mb-3">
             <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Pending</p><p className="text-xl font-bold">{reviewQueue?.pendingCount ?? 0}</p></div>
             <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Avg Age</p><p className="text-xl font-bold">{reviewQueue?.avgPendingAgeHours ?? 0}h</p></div>
@@ -200,7 +222,7 @@ export default function ManagerDashboard() {
       </section>
 
       {/* Projects Header */}
-      <div id="projects" className="flex items-center justify-between mb-4">
+      <div id="projects" data-tour="manager-projects" className="flex items-center justify-between mb-4">
         <div>
           <h2 className="text-lg font-semibold text-slate-900">Managed Projects</h2>
           <p className="text-xs text-slate-500">
@@ -208,6 +230,7 @@ export default function ManagerDashboard() {
           </p>
         </div>
         <button
+          data-tour="manager-create-project"
           type="button"
           onClick={() => {
             setFormError('');
@@ -225,11 +248,20 @@ export default function ManagerDashboard() {
           Loading projects...
         </div>
       ) : projects.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">
-          No projects yet. Create your first project to get started.
+        <div className="rounded-2xl border border-slate-200 bg-white">
+          <EmptyState
+            message="No projects yet. Create one, choose its client sponsor, and assign a developer team."
+            primaryAction={{
+              label: 'Create project',
+              onClick: () => {
+                setFormError('');
+                setCreateOpen(true);
+              }
+            }}
+          />
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div data-tour="manager-project-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {projects.map((project) => (
             <Link
               key={project._id}

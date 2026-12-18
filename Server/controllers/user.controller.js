@@ -39,4 +39,16 @@ const toggleUserStatus = forwardAsyncErrors(async (req, res) => {
   return res.status(200).json({ success: true, user });
 });
 
-module.exports = { getUsers, getUser, createUser, updateUser, toggleUserStatus };
+const updateMyOnboarding = forwardAsyncErrors(async (req, res) => {
+  const user = await userService.updateMyOnboarding(req.user._id, req.body);
+  return res.status(200).json({ success: true, user });
+});
+
+module.exports = {
+  getUsers,
+  getUser,
+  createUser,
+  updateUser,
+  toggleUserStatus,
+  updateMyOnboarding
+};

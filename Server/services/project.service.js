@@ -2,6 +2,11 @@ const mongoose = require('mongoose');
 const Project = require('../models/Project');
 const Task = require('../models/Task');
 const Bug = require('../models/Bug');
+const CodeReview = require('../models/CodeReview');
+const Comment = require('../models/Comment');
+const ActivityLog = require('../models/ActivityLog');
+const Release = require('../models/Release');
+const Notification = require('../models/Notification');
 const User = require('../models/User');
 
 const projectStatuses = ['planning', 'active', 'on_hold', 'completed', 'cancelled'];
@@ -214,7 +219,15 @@ async function deleteProject(projectId, currentUser) {
     throw httpError(403, 'You cannot manage this project');
   }
 
-  await Task.deleteMany({ projectId: project._id });
+  await Promise.all([
+    Task.deleteMany({ projectId: project._id }),
+    Bug.deleteMany({ projectId: project._id }),
+    CodeReview.deleteMany({ projectId: project._id }),
+    Release.deleteMany({ projectId: project._id }),
+    Comment.deleteMany({ projectId: project._id }),
+    ActivityLog.deleteMany({ projectId: project._id }),
+    Notification.deleteMany({ projectId: project._id })
+  ]);
   await project.deleteOne();
   return project;
 }

@@ -16,6 +16,8 @@ import {
   CartesianGrid,
   Cell,
   Legend,
+  Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -23,6 +25,8 @@ import {
 } from 'recharts';
 import api, { parseApiError } from '../api/axios';
 import Layout from '../components/Layout';
+import EmptyState from '../onboarding/EmptyState';
+import InfoTip from '../onboarding/InfoTip';
 import { useAuth } from '../context/AuthContext';
 
 const BAND_STYLES = {
@@ -46,16 +50,26 @@ function getDhsBarColor(dhs, insufficientData) {
   return '#f43f5e';
 }
 
+function formatDuration(hours) {
+  if (hours === null || hours === undefined) return '—';
+  if (hours < 24) return `${Number(hours.toFixed(1))}h`;
+  const days = Math.floor(hours / 24);
+  const remainingHours = Math.round(hours - days * 24);
+  return remainingHours ? `${days}d ${remainingHours}h` : `${days}d`;
+}
+
 export default function AnalyticsPage() {
   const { user } = useAuth();
   const canViewWorkload = user?.role === 'admin' || user?.role === 'manager';
 
   const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [flowRange, setFlowRange] = useState('90d');
   const [dashboardData, setDashboardData] = useState(null);
   const [projectAnalytics, setProjectAnalytics] = useState(null);
   const [qualityData, setQualityData] = useState(null);
   const [workloadData, setWorkloadData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [flowLoading, setFlowLoading] = useState(true);
   const [error, setError] = useState('');
 
   // Initial load for all accessible projects
@@ -65,15 +79,13 @@ export default function AnalyticsPage() {
     async function loadInitial() {
       try {
         const requests = [
-          api.get('/analytics/dashboard'),
           api.get('/analytics/quality')
         ];
         if (canViewWorkload) {
           requests.push(api.get('/analytics/workload'));
         }
-        const [dashRes, qualRes, workRes] = await Promise.all(requests);
+        const [qualRes, workRes] = await Promise.all(requests);
         if (active) {
-          setDashboardData(dashRes.data);
           setQualityData(qualRes.data);
           setWorkloadData(workRes ? workRes.data : null);
           setError('');
@@ -95,24 +107,53 @@ export default function AnalyticsPage() {
     };
   }, [canViewWorkload]);
 
+  useEffect(() => {
+    let active = true;
+
+    async function loadFlowAnalytics() {
+      setFlowLoading(true);
+      try {
+        if (selectedProjectId) {
+          const response = await api.get(`/analytics/projects/${selectedProjectId}`, {
+            params: { range: flowRange }
+          });
+          if (active) setProjectAnalytics(response.data);
+        } else {
+          const response = await api.get('/analytics/dashboard', {
+            params: { range: flowRange }
+          });
+          if (active) setDashboardData(response.data);
+        }
+      } catch (err) {
+        if (active) {
+          setError(parseApiError(err, 'Failed to load flow metrics.').message);
+        }
+      } finally {
+        if (active) setFlowLoading(false);
+      }
+    }
+
+    loadFlowAnalytics();
+    return () => {
+      active = false;
+    };
+  }, [flowRange, selectedProjectId]);
+
   // Project filter handler (updates scoped quality/workload and project DHS)
   async function handleProjectFilterChange(nextProjectId) {
     setSelectedProjectId(nextProjectId);
+    setProjectAnalytics(null);
     setError('');
 
     try {
       const params = nextProjectId ? { projectId: nextProjectId } : undefined;
       const requests = [
-        nextProjectId
-          ? api.get(`/analytics/projects/${nextProjectId}`)
-          : Promise.resolve(null),
         api.get('/analytics/quality', { params }),
         canViewWorkload
           ? api.get('/analytics/workload', { params })
           : Promise.resolve(null)
       ];
-      const [projRes, qualRes, workRes] = await Promise.all(requests);
-      setProjectAnalytics(projRes ? projRes.data : null);
+      const [qualRes, workRes] = await Promise.all(requests);
       setQualityData(qualRes.data);
       if (canViewWorkload) {
         setWorkloadData(workRes ? workRes.data : null);
@@ -193,6 +234,7 @@ export default function AnalyticsPage() {
 
   const workloadList = useMemo(() => workloadData?.workload || [], [workloadData]);
   const reviewQueueList = useMemo(() => qualityData?.reviewQueue?.items || [], [qualityData]);
+  const flowMetrics = selectedProjectId ? projectAnalytics?.flow : dashboardData?.flow;
 
   const subScoreRows = useMemo(() => {
     const b = activeSummary?.breakdown || {
@@ -242,6 +284,7 @@ export default function AnalyticsPage() {
           </label>
           <select
             id="analytics-project-filter"
+            data-tour="analytics-project-filter"
             value={selectedProjectId}
             onChange={(e) => handleProjectFilterChange(e.target.value)}
             className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -256,7 +299,7 @@ export default function AnalyticsPage() {
         </div>
       </div>
 
-      {loading ? (
+      {loading || (selectedProjectId ? !projectAnalytics : !dashboardData) ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-sm text-slate-500">
           Computing delivery health metrics...
         </div>
@@ -275,12 +318,16 @@ export default function AnalyticsPage() {
           )}
 
           {/* Top KPI Cards */}
-          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+          <section
+            data-tour="analytics-health"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8"
+          >
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-sm font-medium text-slate-500">
                   Delivery Health Score
                 </span>
+                <InfoTip termId="Delivery Health Score" />
                 <Activity className="w-5 h-5 text-indigo-600" />
               </div>
               <div className="flex items-baseline gap-2.5">
@@ -294,6 +341,7 @@ export default function AnalyticsPage() {
                 >
                   {activeSummary?.healthBand || 'Baseline'}
                 </span>
+                <InfoTip termId={activeSummary?.healthBand || 'Baseline'} />
               </div>
             </div>
 
@@ -313,11 +361,12 @@ export default function AnalyticsPage() {
               </p>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+            <div data-tour="analytics-quality" className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-sm font-medium text-slate-500">
                   Bug Reopen Rate
                 </span>
+                <InfoTip termId="Reopen count" />
                 <Bug className="w-5 h-5 text-rose-600" />
               </div>
               <p className="text-3xl font-bold text-slate-900">
@@ -334,6 +383,7 @@ export default function AnalyticsPage() {
                 <span className="text-sm font-medium text-slate-500">
                   Avg Review Turnaround
                 </span>
+                <InfoTip termId="Review turnaround" />
                 <Clock className="w-5 h-5 text-violet-600" />
               </div>
               <p className="text-3xl font-bold text-slate-900">
@@ -349,6 +399,117 @@ export default function AnalyticsPage() {
             </div>
           </section>
 
+          <section
+            data-tour="analytics-flow"
+            className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs mb-8"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">Flow metrics</h3>
+                <p className="text-xs text-slate-500">
+                  Team-level task lead and cycle time; no individual cycle-time reporting.
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-600">
+                Range
+                <select
+                  aria-label="Flow metrics range"
+                  value={flowRange}
+                  onChange={(event) => setFlowRange(event.target.value)}
+                  className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm text-slate-800"
+                >
+                  <option value="30d">Last 30 days</option>
+                  <option value="90d">Last 90 days</option>
+                  <option value="all">All time</option>
+                </select>
+              </label>
+            </div>
+
+            {flowMetrics?.insufficientData && (
+              <p className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm">
+                Not enough completed work yet
+              </p>
+            )}
+            {flowLoading && !flowMetrics ? (
+              <p className="py-8 text-center text-sm text-slate-500">Loading flow metrics...</p>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+                  {[
+                    { label: 'Median lead time', data: flowMetrics?.leadTime, term: 'Lead time' },
+                    { label: 'P85 lead time', data: flowMetrics?.leadTime, p85: true, term: 'Lead time' },
+                    { label: 'Median cycle time', data: flowMetrics?.cycleTime, term: 'Cycle time' }
+                  ].map((stat) => (
+                    <div key={stat.label} className="rounded-xl bg-slate-50 border border-slate-100 p-4">
+                      <p className="flex items-center gap-1 text-xs font-medium text-slate-500">
+                        {stat.label}
+                        <InfoTip termId={stat.term} />
+                      </p>
+                      <p className="mt-1 text-2xl font-bold text-slate-900">
+                        {formatDuration(stat.p85 ? stat.data?.p85Hours : stat.data?.medianHours)}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {stat.p85
+                          ? `${stat.data?.sampleSize || 0} completed tasks`
+                          : `${stat.data?.sampleSize || 0} samples`}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <div>
+                    <h4 className="text-sm font-semibold text-slate-800 mb-1">Weekly median lead time</h4>
+                    <div className="h-[240px]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart data={flowMetrics?.weekly || []}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                          <XAxis
+                            dataKey="weekStart"
+                            tick={{ fontSize: 11 }}
+                            tickFormatter={(value) => new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                          />
+                          <YAxis tick={{ fontSize: 11 }} />
+                          <Tooltip
+                            labelFormatter={(value) => new Date(value).toLocaleDateString()}
+                            formatter={(value) => [formatDuration(value), 'Median lead time']}
+                          />
+                          <Line
+                            type="monotone"
+                            dataKey="medianLeadTimeHours"
+                            name="Median lead time"
+                            stroke="#4f46e5"
+                            strokeWidth={2}
+                            connectNulls={false}
+                            dot={{ r: 3 }}
+                          />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-semibold text-slate-800 mb-1">Weekly throughput</h4>
+                    <div className="h-[240px]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={flowMetrics?.weekly || []}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                          <XAxis
+                            dataKey="weekStart"
+                            tick={{ fontSize: 11 }}
+                            tickFormatter={(value) => new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+                          />
+                          <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                          <Tooltip />
+                          <Bar dataKey="completedCount" name="Completed tasks" fill="#0ea5e9" radius={[5, 5, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+
           <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs mb-8">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
@@ -362,7 +523,7 @@ export default function AnalyticsPage() {
               </div>
             </div>
             {reviewQueueList.length === 0 ? (
-              <p className="text-sm text-slate-500">No pending reviews.</p>
+              <EmptyState message="There are no pending reviews in this scope." />
             ) : (
               <div className="h-[220px]">
                 <ResponsiveContainer width="100%" height="100%">
@@ -478,9 +639,7 @@ export default function AnalyticsPage() {
               Delivery Health Score (0–100) across your accessible projects
             </p>
             {projectComparisonData.length === 0 ? (
-              <p className="text-sm text-slate-500 py-8 text-center">
-                No accessible projects to compare yet.
-              </p>
+              <EmptyState message="There are no accessible projects to compare yet." />
             ) : (
               <ResponsiveContainer width="100%" height={280}>
                 <BarChart data={projectComparisonData}>
@@ -510,7 +669,7 @@ export default function AnalyticsPage() {
 
           {/* Developer Workload & Burnout Risk (Admin & Manager Only) */}
           {canViewWorkload && (
-            <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <section data-tour="analytics-workload" className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="px-6 py-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2">
@@ -518,6 +677,7 @@ export default function AnalyticsPage() {
                     <h3 className="text-base font-semibold text-slate-900">
                       Developer Workload & Burnout Risk
                     </h3>
+                    <InfoTip termId="Workload and overload" />
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
                     Overload threshold: &gt; 5 active items (tasks + bugs) or &gt; 30
@@ -533,9 +693,7 @@ export default function AnalyticsPage() {
               </div>
 
               {workloadList.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500">
-                  No active developers in this scope.
-                </div>
+                <EmptyState message="There are no active developers in this scope." />
               ) : (
                 <>
                   <div className="p-6 border-b border-slate-200">

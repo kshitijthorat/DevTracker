@@ -3,6 +3,11 @@ const express = require('express');
 const { protect } = require('../middleware/auth.middleware');
 const { authorizeRoles } = require('../middleware/role.middleware');
 const analyticsController = require('../controllers/analytics.controller');
+const { validateRequest } = require('../middleware/validate.middleware');
+const {
+  dashboardAnalyticsValidator,
+  projectAnalyticsValidator
+} = require('../validators/analytics.validator');
 
 const router = express.Router();
 
@@ -17,8 +22,18 @@ router.get(
   authorizeRoles('developer'),
   analyticsController.getMyImpact
 );
-router.get('/dashboard', analyticsController.getDashboard);
-router.get('/projects/:projectId', analyticsController.getProjectAnalytics);
+router.get(
+  '/dashboard',
+  ...dashboardAnalyticsValidator,
+  validateRequest,
+  analyticsController.getDashboard
+);
+router.get(
+  '/projects/:projectId',
+  ...projectAnalyticsValidator,
+  validateRequest,
+  analyticsController.getProjectAnalytics
+);
 router.get(
   '/workload',
   authorizeRoles('admin', 'manager'),

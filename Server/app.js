@@ -18,6 +18,7 @@ const releaseRoutes = require('./routes/release.routes');
 const commentRoutes = require('./routes/comment.routes');
 const activityLogRoutes = require('./routes/activityLog.routes');
 const analyticsRoutes = require('./routes/analytics.routes');
+const notificationRoutes = require('./routes/notification.routes');
 
 const app = express();
 const configuredOrigins = (process.env.CLIENT_URL || '')
@@ -58,7 +59,8 @@ app.use(
       error.statusCode = 403;
       return callback(error);
     },
-    credentials: true
+    credentials: true,
+    exposedHeaders: ['X-Total-Count']
   })
 );
 app.use(express.json({ limit: '10kb' }));
@@ -93,6 +95,7 @@ app.use('/api/releases', releaseRoutes);
 app.use('/api/comments', writeLimiter, commentRoutes);
 app.use('/api/activity-logs', activityLogRoutes);
 app.use('/api/analytics', analyticsRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

@@ -5,6 +5,7 @@ const Bug = require('../models/Bug');
 const CodeReview = require('../models/CodeReview');
 const { canUserAccessProject } = require('../middleware/projectAccess.middleware');
 const { logActivity } = require('./activityLog.service');
+const { notify } = require('./notification.service');
 const { generateProjectTicketKey } = require('../utils/ticketKey.util');
 
 const taskStatuses = ['todo', 'in_progress', 'in_review', 'done'];
@@ -34,7 +35,15 @@ function computeTaskStalledMeta(task) {
 function attachTaskReadMeta(task) {
   if (!task) return task;
   const plain = typeof task.toObject === 'function' ? task.toObject() : { ...task };
-  return { ...plain, ...computeTaskStalledMeta(plain) };
+  const criteria = plain.acceptanceCriteria || [];
+  return {
+    ...plain,
+    criteriaProgress: {
+      completed: criteria.filter((criterion) => criterion.completed).length,
+      total: criteria.length
+    },
+    ...computeTaskStalledMeta(plain)
+  };
 }
 
 async function evaluateTaskCompletion(taskId) {
@@ -64,10 +73,24 @@ async function evaluateTaskCompletion(taskId) {
       status: review.status
     }))
   ];
+  const unmetCriteria = (task.acceptanceCriteria || [])
+    .filter((criterion) => !criterion.completed)
+    .map((criterion) => criterion.text);
+  if ((task.acceptanceCriteria || []).length > 0 && unmetCriteria.length > 0) {
+    blockers.push({
+      type: 'criteria',
+      unmetCount: unmetCriteria.length,
+      unmet: unmetCriteria
+    });
+  }
   return { canComplete: blockers.length === 0, blockers };
 }
 
-async function transitionTaskStatus(taskId, newStatus, currentUser, { task: existingTask, skipAuthorization = false } = {}) {
+async function transitionTaskStatus(taskId, newStatus, currentUser, {
+  task: existingTask,
+  skipAuthorization = false,
+  autoCompleted = false
+} = {}) {
   if (!taskStatuses.includes(newStatus)) {
     throw httpError(400, 'Task status is invalid');
   }
@@ -88,13 +111,16 @@ async function transitionTaskStatus(taskId, newStatus, currentUser, { task: exis
   if (newStatus === 'done') {
     const evaluation = await evaluateTaskCompletion(taskId);
     if (!evaluation.canComplete) {
-      const error = new Error('Cannot mark task done until linked bugs and code reviews are resolved');
+      const error = new Error('Cannot mark task done until completion blockers are resolved');
       error.statusCode = 409;
       error.blockers = evaluation.blockers;
       throw error;
     }
   }
   const now = new Date();
+  if (newStatus === 'in_progress' && !task.startedAt) {
+    task.startedAt = now;
+  }
   task.status = newStatus;
   task.statusChangedAt = now;
   task.completedAt = newStatus === 'done' ? now : null;
@@ -107,6 +133,18 @@ async function transitionTaskStatus(taskId, newStatus, currentUser, { task: exis
     entityId: task._id,
     metadata: { ticketKey: task.ticketKey, status: newStatus }
   });
+  if (autoCompleted) {
+    notify({
+      recipientIds: [task.assignedTo, project.managerId],
+      actorId: currentUser._id,
+      type: 'task_auto_completed',
+      message: `${task.ticketKey || 'Task'} was automatically completed after review approval.`,
+      entityType: 'task',
+      entityId: task._id,
+      projectId: project._id,
+      ticketKey: task.ticketKey
+    });
+  }
   return attachTaskReadMeta(await populateTask(task));
 }
 
@@ -124,7 +162,7 @@ function idsEqual(left, right) {
   return Boolean(left && right && String(left._id || left) === String(right._id || right));
 }
 
-function validateTaskFilters({ status, priority, assignedTo }) {
+function validateTaskFilters({ status, priority, assignedTo, q }) {
   if (status !== undefined && status !== '' && !taskStatuses.includes(status)) {
     throw httpError(400, 'Task status is invalid');
   }
@@ -133,6 +171,9 @@ function validateTaskFilters({ status, priority, assignedTo }) {
   }
   if (assignedTo !== undefined && assignedTo !== '' && !mongoose.isValidObjectId(assignedTo)) {
     throw httpError(400, 'Assigned user ID must be a valid MongoDB ID');
+  }
+  if (q !== undefined && (typeof q !== 'string' || q.length > 100)) {
+    throw httpError(400, 'Search query must be a string of at most 100 characters');
   }
 }
 
@@ -204,6 +245,8 @@ async function createTask(data, currentUser) {
     estimatedHours: data.estimatedHours,
     dueDate: data.dueDate,
     completedAt: data.status === 'done' ? new Date() : null,
+    startedAt: data.status === 'in_progress' ? new Date() : null,
+    acceptanceCriteria: (data.acceptanceCriteria || []).map(({ text }) => ({ text })),
     ticketNumber: ticket.ticketNumber,
     ticketKey: ticket.ticketKey,
     statusChangedAt: new Date()
@@ -216,11 +259,39 @@ async function createTask(data, currentUser) {
     entityId: task._id,
     metadata: { ticketKey: task.ticketKey, title: task.title }
   });
+  if (task.assignedTo) {
+    notify({
+      recipientIds: [task.assignedTo],
+      actorId: currentUser._id,
+      type: 'task_assigned',
+      message: `You were assigned ${task.ticketKey}: ${task.title}`,
+      entityType: 'task',
+      entityId: task._id,
+      projectId: project._id,
+      ticketKey: task.ticketKey
+    });
+  }
   return attachTaskReadMeta(await populateTask(task));
 }
 
-async function getTasks(currentUser, { projectId, status, priority, assignedTo, overdue, blocked, stalled } = {}) {
-  validateTaskFilters({ status, priority, assignedTo });
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+async function getTasks(currentUser, {
+  projectId,
+  status,
+  priority,
+  assignedTo,
+  assignee,
+  overdue,
+  blocked,
+  stalled,
+  q,
+  page,
+  limit
+} = {}) {
+  validateTaskFilters({ status, priority, assignedTo: assignee || assignedTo, q });
 
   const filter = {};
   if (projectId) {
@@ -236,30 +307,175 @@ async function getTasks(currentUser, { projectId, status, priority, assignedTo, 
     filter.projectId = { $in: await getAccessibleProjectIds(currentUser) };
   }
 
-  if (status) {
-    filter.status = status;
-  }
-  if (priority) {
-    filter.priority = priority;
-  }
-  if (assignedTo) {
-    filter.assignedTo = assignedTo;
-  }
+  const conditions = [];
+  if (status) conditions.push({ status });
+  if (priority) conditions.push({ priority });
+  if (assignee || assignedTo) conditions.push({ assignedTo: assignee || assignedTo });
   if (overdue === 'true') {
-    filter.status = status ? { $eq: status, $ne: 'done' } : { $ne: 'done' };
-    filter.dueDate = { $lt: new Date() };
+    conditions.push({ status: { $ne: 'done' } }, { dueDate: { $lt: new Date() } });
   }
   if (blocked === 'true') {
-    filter.isBlocked = true;
+    conditions.push({ isBlocked: true });
   }
   if (stalled === 'true') {
-    filter.isBlocked = { $ne: true };
-    filter.status = { $in: ['in_progress', 'in_review'] };
-    filter.statusChangedAt = { $lt: new Date(Date.now() - STALLED_HOURS * 3600000) };
+    conditions.push(
+      { isBlocked: { $ne: true } },
+      { status: { $in: ['in_progress', 'in_review'] } },
+      { statusChangedAt: { $lt: new Date(Date.now() - STALLED_HOURS * 3600000) } }
+    );
+  }
+  const search = typeof q === 'string' ? q.trim() : '';
+  if (search) {
+    const escaped = escapeRegExp(search);
+    conditions.push({
+      $or: [
+        { ticketKey: { $regex: `^${escaped}`, $options: 'i' } },
+        { title: { $regex: escaped, $options: 'i' } }
+      ]
+    });
+  }
+  if (conditions.length > 0) filter.$and = conditions;
+
+  const paginated = page !== undefined || limit !== undefined;
+  const currentPage = page === undefined ? 1 : Number(page);
+  const pageSize = limit === undefined ? 25 : Number(limit);
+  if (
+    !Number.isInteger(currentPage) || currentPage < 1 ||
+    !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100
+  ) {
+    throw httpError(400, 'Page must be positive and limit must be between 1 and 100');
   }
 
-  const tasks = await Task.find(filter).populate(taskPopulate);
-  return tasks.map(attachTaskReadMeta);
+  const total = await Task.countDocuments(filter);
+  let taskQuery = Task.find(filter).populate(taskPopulate);
+  if (paginated) {
+    taskQuery = taskQuery
+      .sort({ createdAt: -1, _id: -1 })
+      .skip((currentPage - 1) * pageSize)
+      .limit(pageSize);
+  }
+  const tasks = await taskQuery;
+  return { tasks: tasks.map(attachTaskReadMeta), total };
+}
+
+async function getTaskContextForCriteria(taskId, currentUser) {
+  const task = await Task.findById(taskId);
+  if (!task) throw httpError(404, 'Task not found');
+  const project = await getProjectForTask(task);
+  if (!canUserAccessProject(currentUser, project)) {
+    throw httpError(403, 'Access denied for this task');
+  }
+  return { task, project };
+}
+
+function canManageTaskDetails(project, currentUser) {
+  return currentUser.role === 'admin' ||
+    (currentUser.role === 'manager' && idsEqual(project.managerId, currentUser._id));
+}
+
+function canToggleCriterion(task, project, currentUser) {
+  return canManageTaskDetails(project, currentUser) ||
+    (currentUser.role === 'developer' && idsEqual(task.assignedTo, currentUser._id));
+}
+
+async function addAcceptanceCriterion(taskId, text, currentUser) {
+  const { task, project } = await getTaskContextForCriteria(taskId, currentUser);
+  if (!canManageTaskDetails(project, currentUser)) {
+    throw httpError(403, 'Only Admins and the owning Manager can add acceptance criteria');
+  }
+  const updated = await Task.findOneAndUpdate(
+    { _id: task._id, 'acceptanceCriteria.19': { $exists: false } },
+    { $push: { acceptanceCriteria: { text: text.trim() } } },
+    { new: true, runValidators: true }
+  );
+  if (!updated) {
+    if (!await Task.exists({ _id: task._id })) throw httpError(404, 'Task not found');
+    throw httpError(400, 'A task can have at most 20 acceptance criteria');
+  }
+  const criterion = updated.acceptanceCriteria[updated.acceptanceCriteria.length - 1];
+  await logActivity({
+    projectId: project._id,
+    actorId: currentUser._id,
+    action: 'acceptance_criterion_added',
+    entityType: 'task',
+    entityId: updated._id,
+    metadata: { ticketKey: updated.ticketKey, criterionId: criterion._id, text: criterion.text }
+  });
+  return attachTaskReadMeta(await populateTask(updated));
+}
+
+async function updateAcceptanceCriterion(taskId, criterionId, updates, currentUser) {
+  const { task, project } = await getTaskContextForCriteria(taskId, currentUser);
+  const changesText = hasOwn(updates, 'text');
+  const changesCompletion = hasOwn(updates, 'completed');
+  if (changesText && !canManageTaskDetails(project, currentUser)) {
+    throw httpError(403, 'Only Admins and the owning Manager can edit acceptance criteria text');
+  }
+  if (changesCompletion && !canToggleCriterion(task, project, currentUser)) {
+    throw httpError(403, 'You cannot complete acceptance criteria for this task');
+  }
+
+  const set = {};
+  if (changesText) set['acceptanceCriteria.$[criterion].text'] = updates.text.trim();
+  if (changesCompletion) {
+    set['acceptanceCriteria.$[criterion].completed'] = updates.completed;
+    set['acceptanceCriteria.$[criterion].completedAt'] = updates.completed ? new Date() : null;
+    set['acceptanceCriteria.$[criterion].completedBy'] = updates.completed ? currentUser._id : null;
+  }
+  const updated = await Task.findOneAndUpdate(
+    { _id: task._id, 'acceptanceCriteria._id': criterionId },
+    { $set: set },
+    {
+      new: true,
+      runValidators: true,
+      arrayFilters: [{ 'criterion._id': new mongoose.Types.ObjectId(criterionId) }]
+    }
+  );
+  if (!updated) throw httpError(404, 'Acceptance criterion not found');
+
+  if (changesText) {
+    await logActivity({
+      projectId: project._id,
+      actorId: currentUser._id,
+      action: 'acceptance_criterion_edited',
+      entityType: 'task',
+      entityId: updated._id,
+      metadata: { ticketKey: updated.ticketKey, criterionId, text: updates.text.trim() }
+    });
+  }
+  if (changesCompletion) {
+    await logActivity({
+      projectId: project._id,
+      actorId: currentUser._id,
+      action: 'acceptance_criterion_toggled',
+      entityType: 'task',
+      entityId: updated._id,
+      metadata: { ticketKey: updated.ticketKey, criterionId, completed: updates.completed }
+    });
+  }
+  return attachTaskReadMeta(await populateTask(updated));
+}
+
+async function deleteAcceptanceCriterion(taskId, criterionId, currentUser) {
+  const { task, project } = await getTaskContextForCriteria(taskId, currentUser);
+  if (!canManageTaskDetails(project, currentUser)) {
+    throw httpError(403, 'Only Admins and the owning Manager can remove acceptance criteria');
+  }
+  const updated = await Task.findOneAndUpdate(
+    { _id: task._id, 'acceptanceCriteria._id': criterionId },
+    { $pull: { acceptanceCriteria: { _id: criterionId } } },
+    { new: true }
+  );
+  if (!updated) throw httpError(404, 'Acceptance criterion not found');
+  await logActivity({
+    projectId: project._id,
+    actorId: currentUser._id,
+    action: 'acceptance_criterion_removed',
+    entityType: 'task',
+    entityId: updated._id,
+    metadata: { ticketKey: updated.ticketKey, criterionId }
+  });
+  return attachTaskReadMeta(await populateTask(updated));
 }
 
 async function getMyTasks(currentUser, { status } = {}) {
@@ -322,6 +538,7 @@ async function updateTask(taskId, updates, currentUser) {
     throw httpError(403, 'You cannot manage tasks for this project');
   }
 
+  const previousAssignee = task.assignedTo;
   if (hasOwn(updates, 'assignedTo')) {
     ensureAssignedMember(project, updates.assignedTo);
     task.assignedTo = updates.assignedTo || null;
@@ -334,10 +551,35 @@ async function updateTask(taskId, updates, currentUser) {
   }
 
   if (hasOwn(updates, 'status') && updates.status !== task.status) {
-    return transitionTaskStatus(taskId, updates.status, currentUser, { task });
+    const updatedTask = await transitionTaskStatus(taskId, updates.status, currentUser, { task });
+    if (task.assignedTo && !idsEqual(previousAssignee, task.assignedTo)) {
+      notify({
+        recipientIds: [task.assignedTo],
+        actorId: currentUser._id,
+        type: 'task_assigned',
+        message: `You were assigned ${task.ticketKey}: ${task.title}`,
+        entityType: 'task',
+        entityId: task._id,
+        projectId: project._id,
+        ticketKey: task.ticketKey
+      });
+    }
+    return updatedTask;
   }
 
   await task.save();
+  if (task.assignedTo && !idsEqual(previousAssignee, task.assignedTo)) {
+    notify({
+      recipientIds: [task.assignedTo],
+      actorId: currentUser._id,
+      type: 'task_assigned',
+      message: `You were assigned ${task.ticketKey}: ${task.title}`,
+      entityType: 'task',
+      entityId: task._id,
+      projectId: project._id,
+      ticketKey: task.ticketKey
+    });
+  }
   return attachTaskReadMeta(await populateTask(task));
 }
 
@@ -389,6 +631,18 @@ async function setTaskBlocked(taskId, { isBlocked, reason }, currentUser) {
     entityId: task._id,
     metadata: { ticketKey: task.ticketKey, reason: isBlocked ? task.blockedReason : '' }
   });
+  if (isBlocked) {
+    notify({
+      recipientIds: [project.managerId],
+      actorId: currentUser._id,
+      type: 'task_blocked',
+      message: `${task.ticketKey || 'Task'} has been flagged as blocked.`,
+      entityType: 'task',
+      entityId: task._id,
+      projectId: project._id,
+      ticketKey: task.ticketKey
+    });
+  }
   return attachTaskReadMeta(await populateTask(task));
 }
 
@@ -403,5 +657,8 @@ module.exports = {
   transitionTaskStatus,
   evaluateTaskCompletion,
   computeTaskStalledMeta,
-  setTaskBlocked
+  setTaskBlocked,
+  addAcceptanceCriterion,
+  updateAcceptanceCriterion,
+  deleteAcceptanceCriterion
 };

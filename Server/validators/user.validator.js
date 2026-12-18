@@ -1,6 +1,66 @@
 const { body, param } = require('express-validator');
 
 const roles = ['admin', 'manager', 'developer', 'client'];
+const onboardingTourIds = [
+  'welcome-admin',
+  'welcome-manager',
+  'welcome-developer',
+  'welcome-client',
+  'project-workspace',
+  'analytics'
+];
+
+const updateMyOnboardingValidator = [
+  body()
+    .isObject()
+    .withMessage('Onboarding updates must be an object'),
+  body().custom((_, { req }) => {
+    const allowedFields = new Set([
+      'completeTour',
+      'dismissTour',
+      'resetTours',
+      'checklistDismissed',
+      'helpHintsEnabled'
+    ]);
+    const unsupportedField = Object.keys(req.body || {}).find(
+      (field) => !allowedFields.has(field)
+    );
+    if (unsupportedField) {
+      throw new Error(`${unsupportedField} is not an allowed onboarding field`);
+    }
+
+    const { completeTour, dismissTour, resetTours } = req.body;
+    if (resetTours === true && (completeTour || dismissTour)) {
+      throw new Error('resetTours cannot be combined with tour updates');
+    }
+    if (completeTour && completeTour === dismissTour) {
+      throw new Error('A tour cannot be completed and dismissed in the same request');
+    }
+    return true;
+  }),
+  body('completeTour')
+    .optional()
+    .isString()
+    .isIn(onboardingTourIds)
+    .withMessage('completeTour must be a supported tour ID'),
+  body('dismissTour')
+    .optional()
+    .isString()
+    .isIn(onboardingTourIds)
+    .withMessage('dismissTour must be a supported tour ID'),
+  body('resetTours')
+    .optional()
+    .isBoolean({ strict: true })
+    .withMessage('resetTours must be a boolean'),
+  body('checklistDismissed')
+    .optional()
+    .isBoolean({ strict: true })
+    .withMessage('checklistDismissed must be a boolean'),
+  body('helpHintsEnabled')
+    .optional()
+    .isBoolean({ strict: true })
+    .withMessage('helpHintsEnabled must be a boolean')
+];
 
 const createUserValidator = [
   body('name')
@@ -55,5 +115,6 @@ const updateUserStatusValidator = [
 module.exports = {
   createUserValidator,
   updateUserValidator,
-  updateUserStatusValidator
+  updateUserStatusValidator,
+  updateMyOnboardingValidator
 };

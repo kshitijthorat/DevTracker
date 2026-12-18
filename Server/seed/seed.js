@@ -7,6 +7,7 @@ const ActivityLog = require('../models/ActivityLog');
 const Bug = require('../models/Bug');
 const CodeReview = require('../models/CodeReview');
 const Comment = require('../models/Comment');
+const Notification = require('../models/Notification');
 const Project = require('../models/Project');
 const Release = require('../models/Release');
 const Task = require('../models/Task');
@@ -22,7 +23,8 @@ const collections = [
   { name: 'CodeReview', model: CodeReview },
   { name: 'Release', model: Release },
   { name: 'Comment', model: Comment },
-  { name: 'ActivityLog', model: ActivityLog }
+  { name: 'ActivityLog', model: ActivityLog },
+  { name: 'Notification', model: Notification }
 ];
 
 const hourInMilliseconds = 60 * 60 * 1000;
@@ -43,6 +45,19 @@ function reviewDates(daysAgo, turnaroundHours) {
 }
 
 function makeTask(projectId, createdBy, assignedTo, details) {
+  const completedAt = details.completedInDaysAgo === undefined
+    ? null
+    : daysFromNow(-details.completedInDaysAgo);
+  const createdInDaysAgo = details.createdInDaysAgo ??
+    (details.completedInDaysAgo === undefined ? 14 : details.completedInDaysAgo + 7);
+  const startedInDaysAgo = details.startedInDaysAgo ??
+    (details.completedInDaysAgo === undefined ? null : details.completedInDaysAgo + 3);
+  const startedAt = startedInDaysAgo !== null
+    ? daysFromNow(-startedInDaysAgo)
+    : details.status === 'in_progress'
+      ? details.statusChangedAt || new Date()
+      : null;
+
   return {
     title: details.title,
     description: details.description,
@@ -53,10 +68,22 @@ function makeTask(projectId, createdBy, assignedTo, details) {
     status: details.status,
     estimatedHours: details.estimatedHours || 4,
     dueDate: daysFromNow(details.dueInDays),
-    completedAt: details.completedInDaysAgo === undefined
-      ? null
-      : daysFromNow(-details.completedInDaysAgo),
-    statusChangedAt: details.statusChangedAt || new Date(),
+    createdAt: daysFromNow(-createdInDaysAgo),
+    completedAt,
+    startedAt,
+    statusChangedAt: details.status === 'done'
+      ? completedAt
+      : details.statusChangedAt || new Date(),
+    acceptanceCriteria: (details.acceptanceCriteria || []).map((criterion) => ({
+      text: criterion.text,
+      completed: Boolean(criterion.completed),
+      completedAt: criterion.completed
+        ? criterion.completedAt || daysFromNow(-1)
+        : null,
+      completedBy: criterion.completed
+        ? criterion.completedBy || assignedTo
+        : null
+    })),
     isBlocked: details.isBlocked || false,
     blockedReason: details.blockedReason || '',
     blockedAt: details.isBlocked ? new Date() : null,
@@ -258,7 +285,19 @@ async function seedDatabase() {
         description: 'Allow providers to share structured notes between appointments.',
         status: 'todo',
         dueInDays: 8,
-        estimatedHours: 5
+        estimatedHours: 5,
+        acceptanceCriteria: [
+          {
+            text: 'Handoff notes are visible to the receiving provider.',
+            completed: true,
+            completedAt: daysFromNow(-1),
+            completedBy: developer1._id
+          },
+          {
+            text: 'The note history records the author and timestamp.',
+            completed: false
+          }
+        ]
       })
     ]);
     await assignTicketKeys(healthSync, healthTasks);
@@ -595,6 +634,59 @@ async function seedDatabase() {
 
     await ActivityLog.insertMany(activityRows);
 
+    const demoNotifications = await Notification.create([
+      {
+        recipientId: admin._id,
+        actorId: manager._id,
+        type: 'task_auto_completed',
+        message: 'FINPAY-1 was automatically completed after review approval.',
+        entityType: 'task',
+        entityId: finpayTasks[0]._id,
+        projectId: finpay._id,
+        ticketKey: finpayTasks[0].ticketKey,
+        isRead: false,
+        createdAt: daysFromNow(-1)
+      },
+      {
+        recipientId: manager._id,
+        actorId: developer2._id,
+        type: 'task_blocked',
+        message: `${coreTasks[4].ticketKey} has been flagged as blocked.`,
+        entityType: 'task',
+        entityId: coreTasks[4]._id,
+        projectId: core._id,
+        ticketKey: coreTasks[4].ticketKey,
+        isRead: true,
+        readAt: daysFromNow(-1),
+        createdAt: daysFromNow(-2)
+      },
+      {
+        recipientId: developer1._id,
+        actorId: manager._id,
+        type: 'task_assigned',
+        message: `You were assigned ${healthTasks[3].ticketKey}: ${healthTasks[3].title}`,
+        entityType: 'task',
+        entityId: healthTasks[3]._id,
+        projectId: healthSync._id,
+        ticketKey: healthTasks[3].ticketKey,
+        isRead: false,
+        createdAt: daysFromNow(-0.5)
+      },
+      {
+        recipientId: developer2._id,
+        actorId: manager._id,
+        type: 'bug_reported',
+        message: `${coreBugs[0].ticketKey} was reported: ${coreBugs[0].title}`,
+        entityType: 'bug',
+        entityId: coreBugs[0]._id,
+        projectId: core._id,
+        ticketKey: coreBugs[0].ticketKey,
+        isRead: true,
+        readAt: daysFromNow(-3),
+        createdAt: daysFromNow(-4)
+      }
+    ]);
+
     const projectDhs = await Promise.all(projects.map(async (project) => {
       const { dhs, healthBand } = await calculateProjectDHS(project._id);
       return { key: project.key, dhs, healthBand };
@@ -610,7 +702,8 @@ async function seedDatabase() {
         finpayReviews.length + healthReviews.length + coreReviews.length,
         releases.length,
         comments.length,
-        activityRows.length
+        activityRows.length,
+        demoNotifications.length
       ][index]
     }));
 

@@ -1,5 +1,28 @@
 const mongoose = require('mongoose');
 
+const acceptanceCriterionSchema = new mongoose.Schema({
+  text: {
+    type: String,
+    required: true,
+    trim: true,
+    minlength: 1,
+    maxlength: 300
+  },
+  completed: {
+    type: Boolean,
+    default: false
+  },
+  completedAt: {
+    type: Date,
+    default: null
+  },
+  completedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  }
+});
+
 const taskSchema = new mongoose.Schema({
   title: {
     type: String,
@@ -54,6 +77,18 @@ const taskSchema = new mongoose.Schema({
   completedAt: {
     type: Date,
     default: null
+  },
+  startedAt: {
+    type: Date,
+    default: null
+  },
+  acceptanceCriteria: {
+    type: [acceptanceCriterionSchema],
+    default: [],
+    validate: {
+      validator: (criteria) => criteria.length <= 20,
+      message: 'A task can have at most 20 acceptance criteria'
+    }
   },
   ticketNumber: { type: Number },
   ticketKey: {

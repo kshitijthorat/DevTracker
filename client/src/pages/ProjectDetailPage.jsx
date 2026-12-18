@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertCircle,
@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import api, { parseApiError } from '../api/axios';
 import Layout from '../components/Layout';
+import EmptyState from '../onboarding/EmptyState';
+import InfoTip from '../onboarding/InfoTip';
 import { BlockedBadge, PriorityBadge, RoleBadge, StalledBadge, StatusBadge } from '../components/ui/Badges';
 import TicketKeyBadge from '../components/ui/TicketKeyBadge';
 import Modal from '../components/ui/Modal';
@@ -36,6 +38,51 @@ const TABS = [
 const TASK_STATUSES = ['todo', 'in_progress', 'in_review', 'done'];
 const EDITABLE_BUG_STATUSES = ['open', 'in_progress', 'resolved', 'closed'];
 const RELEASE_STATUSES = ['draft', 'ready_for_review', 'approved', 'released', 'blocked'];
+const PAGE_SIZE = 25;
+
+function createInitialFilters(searchParams) {
+  return {
+    task: {
+      q: searchParams.get('q') || '',
+      status: searchParams.get('status') || '',
+      priority: searchParams.get('priority') || '',
+      assignee: searchParams.get('assignee') || '',
+      overdue: searchParams.get('overdue') === 'true',
+      blocked: searchParams.get('blocked') === 'true',
+      stalled: searchParams.get('stalled') === 'true'
+    },
+    bug: {
+      q: searchParams.get('bugQ') || '',
+      status: searchParams.get('bugStatus') || '',
+      severity: searchParams.get('severity') || '',
+      reopenedOnly: searchParams.get('reopenedOnly') === 'true'
+    }
+  };
+}
+
+function PaginationControls({ page, total, onChange }) {
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (pages <= 1) return null;
+  return (
+    <div className="flex items-center justify-between border-t border-slate-200 px-5 py-3 text-xs">
+      <span className="text-slate-500">
+        Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} of {total}
+      </span>
+      <div className="flex gap-2">
+        <button type="button" disabled={page <= 1} onClick={() => onChange(page - 1)} className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40">Previous</button>
+        <span className="self-center text-slate-600">Page {page} of {pages}</span>
+        <button type="button" disabled={page >= pages} onClick={() => onChange(page + 1)} className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40">Next</button>
+      </div>
+    </div>
+  );
+}
+
+function describeBlocker(blocker) {
+  if (blocker.type === 'criteria') {
+    return `Acceptance criteria (${blocker.unmetCount} unmet): ${blocker.unmet.join(', ')}`;
+  }
+  return `${blocker.ticketKey || blocker.type} — ${blocker.title} (${blocker.status})`;
+}
 
 function idMatches(a, b) {
   return Boolean(a && b && String(a._id || a) === String(b._id || b));
@@ -44,11 +91,24 @@ function idMatches(a, b) {
 export default function ProjectDetailPage() {
   const { id: projectId } = useParams();
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState('tasks');
+  const [activeTab, setActiveTab] = useState(() => TABS.some((tab) => tab.id === searchParams.get('tab')) ? searchParams.get('tab') : 'tasks');
   const [project, setProject] = useState(null);
   const [tasks, setTasks] = useState([]);
+  const [taskOptions, setTaskOptions] = useState([]);
   const [bugs, setBugs] = useState([]);
+  const initialFilters = createInitialFilters(searchParams);
+  const [taskFilters, setTaskFilters] = useState(initialFilters.task);
+  const [bugFilters, setBugFilters] = useState(initialFilters.bug);
+  const [taskSearchDraft, setTaskSearchDraft] = useState(initialFilters.task.q);
+  const [bugSearchDraft, setBugSearchDraft] = useState(initialFilters.bug.q);
+  const [taskPage, setTaskPage] = useState(() => Math.max(1, Number(searchParams.get('page')) || 1));
+  const [bugPage, setBugPage] = useState(() => Math.max(1, Number(searchParams.get('bugPage')) || 1));
+  const [taskTotal, setTaskTotal] = useState(0);
+  const [bugTotal, setBugTotal] = useState(0);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [bugsLoading, setBugsLoading] = useState(false);
   const [reviews, setReviews] = useState([]);
   const [releases, setReleases] = useState([]);
   const [logs, setLogs] = useState([]);
@@ -65,7 +125,8 @@ export default function ProjectDetailPage() {
     priority: 'medium',
     status: 'todo',
     estimatedHours: 4,
-    dueDate: ''
+    dueDate: '',
+    acceptanceCriteriaText: ''
   });
 
   // Bug modals
@@ -118,6 +179,38 @@ export default function ProjectDetailPage() {
   const [submitting, setSubmitting] = useState(false);
   const [blockTarget, setBlockTarget] = useState(null);
   const [blockReason, setBlockReason] = useState('');
+  const [criteriaTask, setCriteriaTask] = useState(null);
+  const [criterionDraft, setCriterionDraft] = useState('');
+  const [editingCriterionId, setEditingCriterionId] = useState('');
+  const [editingCriterionText, setEditingCriterionText] = useState('');
+  const [criteriaError, setCriteriaError] = useState('');
+  const [criteriaBusyId, setCriteriaBusyId] = useState('');
+
+  useLayoutEffect(() => {
+    const incoming = createInitialFilters(searchParams);
+    setActiveTab((current) => {
+      const requested = searchParams.get('tab') || 'tasks';
+      return TABS.some((tab) => tab.id === requested) && current !== requested
+        ? requested
+        : current;
+    });
+    setTaskFilters((current) => (
+      Object.keys(incoming.task).every((key) => current[key] === incoming.task[key])
+        ? current
+        : incoming.task
+    ));
+    setBugFilters((current) => (
+      Object.keys(incoming.bug).every((key) => current[key] === incoming.bug[key])
+        ? current
+        : incoming.bug
+    ));
+    setTaskSearchDraft((current) => current === incoming.task.q ? current : incoming.task.q);
+    setBugSearchDraft((current) => current === incoming.bug.q ? current : incoming.bug.q);
+    const nextTaskPage = Math.max(1, Number(searchParams.get('page')) || 1);
+    const nextBugPage = Math.max(1, Number(searchParams.get('bugPage')) || 1);
+    setTaskPage((current) => current === nextTaskPage ? current : nextTaskPage);
+    setBugPage((current) => current === nextBugPage ? current : nextBugPage);
+  }, [searchParams]);
 
   const isAdminOrManager = useMemo(() => {
     if (!user || !project) return false;
@@ -132,18 +225,16 @@ export default function ProjectDetailPage() {
 
     async function loadAll() {
       try {
-        const [projRes, taskRes, bugRes, revRes, relRes, logRes] = await Promise.all([
+        const [projRes, taskOptionsRes, revRes, relRes, logRes] = await Promise.all([
           api.get(`/projects/${projectId}`),
           api.get(`/tasks?projectId=${projectId}`),
-          api.get(`/bugs?projectId=${projectId}`),
           api.get(`/reviews?projectId=${projectId}`),
           api.get(`/releases?projectId=${projectId}`),
           api.get(`/activity-logs/project/${projectId}`)
         ]);
         if (active) {
           setProject(projRes.data.project);
-          setTasks(taskRes.data?.tasks || []);
-          setBugs(bugRes.data?.bugs || []);
+          setTaskOptions(taskOptionsRes.data?.tasks || []);
           setReviews(revRes.data?.reviews || []);
           setReleases(relRes.data?.releases || []);
           setLogs(logRes.data?.logs || []);
@@ -166,6 +257,102 @@ export default function ProjectDetailPage() {
     };
   }, [projectId]);
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (taskFilters.q !== taskSearchDraft) {
+        setTaskFilters((previous) => ({ ...previous, q: taskSearchDraft }));
+        setTaskPage(1);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [taskSearchDraft]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (bugFilters.q !== bugSearchDraft) {
+        setBugFilters((previous) => ({ ...previous, q: bugSearchDraft }));
+        setBugPage(1);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [bugSearchDraft]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadTasks() {
+      setTasksLoading(true);
+      try {
+        const params = {
+          projectId,
+          page: taskPage,
+          limit: PAGE_SIZE
+        };
+        Object.entries(taskFilters).forEach(([key, value]) => {
+          if (typeof value === 'boolean' ? value : Boolean(value)) params[key] = value;
+        });
+        const response = await api.get('/tasks', { params });
+        if (active) {
+          setTasks(response.data?.tasks || []);
+          setTaskTotal(Number(response.headers['x-total-count'] || response.data?.count || 0));
+        }
+      } catch (err) {
+        if (active) setError(parseApiError(err, 'Failed to load tasks.').message);
+      } finally {
+        if (active) setTasksLoading(false);
+      }
+    }
+    loadTasks();
+    return () => { active = false; };
+  }, [projectId, taskFilters, taskPage]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadBugs() {
+      setBugsLoading(true);
+      try {
+        const params = {
+          projectId,
+          page: bugPage,
+          limit: PAGE_SIZE
+        };
+        Object.entries(bugFilters).forEach(([key, value]) => {
+          if (typeof value === 'boolean' ? value : Boolean(value)) {
+            params[key === 'q' ? 'q' : key] = value;
+          }
+        });
+        const response = await api.get('/bugs', { params });
+        if (active) {
+          setBugs(response.data?.bugs || []);
+          setBugTotal(Number(response.headers['x-total-count'] || response.data?.count || 0));
+        }
+      } catch (err) {
+        if (active) setError(parseApiError(err, 'Failed to load bugs.').message);
+      } finally {
+        if (active) setBugsLoading(false);
+      }
+    }
+    loadBugs();
+    return () => { active = false; };
+  }, [projectId, bugFilters, bugPage]);
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (activeTab !== 'tasks') next.set('tab', activeTab);
+    Object.entries(taskFilters).forEach(([key, value]) => {
+      if (typeof value === 'boolean' ? value : Boolean(value)) next.set(key, String(value));
+    });
+    Object.entries(bugFilters).forEach(([key, value]) => {
+      if (typeof value === 'boolean' ? value : Boolean(value)) {
+        next.set(key === 'q' ? 'bugQ' : key === 'status' ? 'bugStatus' : key, String(value));
+      }
+    });
+    if (taskPage > 1) next.set('page', String(taskPage));
+    if (bugPage > 1) next.set('bugPage', String(bugPage));
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+  }, [activeTab, taskFilters, bugFilters, taskPage, bugPage, searchParams, setSearchParams]);
+
   const refreshLogs = useCallback(async () => {
     try {
       const res = await api.get(`/activity-logs/project/${projectId}`);
@@ -178,13 +365,13 @@ export default function ProjectDetailPage() {
   // Keep comment entity selection valid when lists load or entityType changes
   const entityOptions = useMemo(() => {
     if (commentTarget.entityType === 'task') {
-      return tasks.map((t) => ({ id: t._id, label: t.title }));
+      return taskOptions.map((t) => ({ id: t._id, label: t.title }));
     }
     if (commentTarget.entityType === 'bug') {
       return bugs.map((b) => ({ id: b._id, label: b.title }));
     }
     return releases.map((r) => ({ id: r._id, label: `${r.version} — ${r.title}` }));
-  }, [commentTarget.entityType, tasks, bugs, releases]);
+  }, [commentTarget.entityType, taskOptions, bugs, releases]);
 
   const selectedCommentEntityId = useMemo(() => {
     const valid = entityOptions.some((o) => o.id === commentTarget.entityId);
@@ -242,9 +429,79 @@ export default function ProjectDetailPage() {
   }, [project, user]);
 
   // --- Task Handlers ---
+  function syncUpdatedTask(task) {
+    setTasks((previous) => previous.map((item) => item._id === task._id ? task : item));
+    setTaskOptions((previous) => previous.map((item) => item._id === task._id ? task : item));
+    setCriteriaTask(task);
+  }
+
+  async function handleAddCriterion(event) {
+    event.preventDefault();
+    if (!criteriaTask || !criterionDraft.trim()) return;
+    setCriteriaError('');
+    setCriteriaBusyId('new');
+    try {
+      const response = await api.post(`/tasks/${criteriaTask._id}/criteria`, {
+        text: criterionDraft.trim()
+      });
+      syncUpdatedTask(response.data.task);
+      setCriterionDraft('');
+      refreshLogs();
+    } catch (err) {
+      setCriteriaError(parseApiError(err, 'Failed to add acceptance criterion.').message);
+    } finally {
+      setCriteriaBusyId('');
+    }
+  }
+
+  async function handleUpdateCriterion(criterionId, updates) {
+    if (!criteriaTask) return;
+    setCriteriaError('');
+    setCriteriaBusyId(criterionId);
+    try {
+      const response = await api.patch(
+        `/tasks/${criteriaTask._id}/criteria/${criterionId}`,
+        updates
+      );
+      syncUpdatedTask(response.data.task);
+      setEditingCriterionId('');
+      setEditingCriterionText('');
+      refreshLogs();
+    } catch (err) {
+      setCriteriaError(parseApiError(err, 'Failed to update acceptance criterion.').message);
+    } finally {
+      setCriteriaBusyId('');
+    }
+  }
+
+  async function handleDeleteCriterion(criterionId) {
+    if (!criteriaTask) return;
+    setCriteriaError('');
+    setCriteriaBusyId(criterionId);
+    try {
+      const response = await api.delete(
+        `/tasks/${criteriaTask._id}/criteria/${criterionId}`
+      );
+      syncUpdatedTask(response.data.task);
+      refreshLogs();
+    } catch (err) {
+      setCriteriaError(parseApiError(err, 'Failed to remove acceptance criterion.').message);
+    } finally {
+      setCriteriaBusyId('');
+    }
+  }
+
   async function handleCreateTask(event) {
     event.preventDefault();
     setModalError('');
+    const acceptanceCriteria = taskForm.acceptanceCriteriaText
+      .split(/\r?\n/)
+      .map((text) => text.trim())
+      .filter(Boolean);
+    if (acceptanceCriteria.length > 20 || acceptanceCriteria.some((text) => text.length > 300)) {
+      setModalError('Enter no more than 20 acceptance criteria, with at most 300 characters each.');
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await api.post('/tasks', {
@@ -255,9 +512,12 @@ export default function ProjectDetailPage() {
         priority: taskForm.priority,
         status: taskForm.status,
         estimatedHours: Number(taskForm.estimatedHours) || 4,
-        dueDate: taskForm.dueDate
+        dueDate: taskForm.dueDate,
+        acceptanceCriteria: acceptanceCriteria.map((text) => ({ text }))
       });
       setTasks((prev) => [res.data.task, ...prev]);
+      setTaskOptions((prev) => [res.data.task, ...prev]);
+      setTaskTotal((previous) => previous + 1);
       setTaskForm({
         title: '',
         description: '',
@@ -265,7 +525,8 @@ export default function ProjectDetailPage() {
         priority: 'medium',
         status: 'todo',
         estimatedHours: 4,
-        dueDate: ''
+        dueDate: '',
+        acceptanceCriteriaText: ''
       });
       setTaskModalOpen(false);
     } catch (err) {
@@ -281,11 +542,12 @@ export default function ProjectDetailPage() {
     try {
       const res = await api.patch(`/tasks/${taskId}/status`, { status });
       setTasks((prev) => prev.map((t) => (t._id === taskId ? res.data.task : t)));
+      setTaskOptions((prev) => prev.map((t) => (t._id === taskId ? res.data.task : t)));
     } catch (err) {
       const parsed = parseApiError(err, 'Failed to update task status.');
       const blockers = err?.response?.data?.blockers;
       if (err?.response?.status === 409 && Array.isArray(blockers)) {
-        setError(`${parsed.message}: ${blockers.map((b) => `${b.ticketKey || b.type} — ${b.title} (${b.status})`).join('; ')}`);
+        setError(`${parsed.message}: ${blockers.map(describeBlocker).join('; ')}`);
       } else {
         setError(parsed.message);
       }
@@ -303,6 +565,7 @@ export default function ProjectDetailPage() {
         reason: !blockTarget.isBlocked ? blockReason.trim() : undefined
       });
       setTasks((prev) => prev.map((task) => (task._id === blockTarget._id ? res.data.task : task)));
+      setTaskOptions((prev) => prev.map((task) => (task._id === blockTarget._id ? res.data.task : task)));
       setBlockTarget(null);
       setBlockReason('');
       refreshLogs();
@@ -328,6 +591,7 @@ export default function ProjectDetailPage() {
         severity: bugForm.severity
       });
       setBugs((prev) => [res.data.bug, ...prev]);
+      setBugTotal((previous) => previous + 1);
       setBugForm({
         title: '',
         description: '',
@@ -571,7 +835,10 @@ export default function ProjectDetailPage() {
       ) : (
         <>
           {/* Project Header */}
-          <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs mb-6">
+          <section
+            data-tour="project-overview"
+            className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs mb-6"
+          >
             <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
               <div className="space-y-2 max-w-3xl">
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -636,7 +903,10 @@ export default function ProjectDetailPage() {
           </section>
 
           {/* Interactive Tabs */}
-          <div className="flex flex-wrap gap-2 mb-6 border-b border-slate-200 pb-3">
+          <div
+            data-tour="project-tabs"
+            className="flex flex-wrap gap-2 mb-6 border-b border-slate-200 pb-3"
+          >
             {TABS.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
@@ -644,6 +914,11 @@ export default function ProjectDetailPage() {
                 <button
                   key={tab.id}
                   type="button"
+                  data-tour={
+                    tab.id === 'bugs' ? 'project-bugs-tab' :
+                      tab.id === 'releases' ? 'project-releases-tab' :
+                        tab.id === 'activity' ? 'project-activity-tab' : undefined
+                  }
                   onClick={() => setActiveTab(tab.id)}
                   className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
                     isActive
@@ -663,10 +938,11 @@ export default function ProjectDetailPage() {
             <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                 <h3 className="text-base font-semibold text-slate-900">
-                  Tasks ({tasks.length})
+                  Tasks ({taskTotal})
                 </h3>
                 {isAdminOrManager && (
                   <button
+                    data-tour="project-new-task"
                     type="button"
                     onClick={() => {
                       setModalError('');
@@ -679,10 +955,59 @@ export default function ProjectDetailPage() {
                   </button>
                 )}
               </div>
-              {tasks.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500">
-                  No tasks created for this project yet.
+              <div data-tour="project-task-filters" className="p-4 border-b border-slate-200 bg-slate-50/60 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  <input
+                    type="search"
+                    aria-label="Search tasks"
+                    maxLength={100}
+                    value={taskSearchDraft}
+                    onChange={(event) => setTaskSearchDraft(event.target.value)}
+                    placeholder="Search title or ticket key..."
+                    className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm"
+                  />
+                  <select aria-label="Filter tasks by status" value={taskFilters.status} onChange={(event) => { setTaskFilters((prev) => ({ ...prev, status: event.target.value })); setTaskPage(1); }} className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm">
+                    <option value="">All statuses</option>
+                    {TASK_STATUSES.map((status) => <option key={status} value={status}>{status.replace(/_/g, ' ')}</option>)}
+                  </select>
+                  <select aria-label="Filter tasks by priority" value={taskFilters.priority} onChange={(event) => { setTaskFilters((prev) => ({ ...prev, priority: event.target.value })); setTaskPage(1); }} className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm">
+                    <option value="">All priorities</option>
+                    {['low', 'medium', 'high', 'critical'].map((priority) => <option key={priority} value={priority}>{priority}</option>)}
+                  </select>
+                  <select aria-label="Filter tasks by assignee" value={taskFilters.assignee} onChange={(event) => { setTaskFilters((prev) => ({ ...prev, assignee: event.target.value })); setTaskPage(1); }} className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm">
+                    <option value="">All assignees</option>
+                    {(project?.teamMembers || []).map((member) => <option key={member._id} value={member._id}>{member.name}</option>)}
+                  </select>
                 </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
+                  {[
+                    ['overdue', 'Overdue'],
+                    ['blocked', 'Blocked'],
+                    ['stalled', 'Stalled']
+                  ].map(([key, label]) => (
+                    <label key={key} className="inline-flex items-center gap-1.5">
+                      <input type="checkbox" checked={taskFilters[key]} onChange={(event) => { setTaskFilters((prev) => ({ ...prev, [key]: event.target.checked })); setTaskPage(1); }} />
+                      {label}
+                    </label>
+                  ))}
+                  <button type="button" onClick={() => { setTaskSearchDraft(''); setTaskFilters({ q: '', status: '', priority: '', assignee: '', overdue: false, blocked: false, stalled: false }); setTaskPage(1); }} className="ml-auto text-indigo-700 font-semibold">Clear</button>
+                  <span>{tasksLoading ? 'Loading…' : `${taskTotal} result${taskTotal === 1 ? '' : 's'}`}</span>
+                </div>
+              </div>
+              {tasksLoading ? (
+                <div className="p-8 text-center text-sm text-slate-500">Loading tasks...</div>
+              ) : tasks.length === 0 ? (
+                <EmptyState
+                  message={taskTotal === 0 ? 'No tasks match these filters.' : 'There are no tasks on this page.'}
+                  primaryAction={{
+                    label: 'Clear filters',
+                    onClick: () => {
+                      setTaskSearchDraft('');
+                      setTaskFilters({ q: '', status: '', priority: '', assignee: '', overdue: false, blocked: false, stalled: false });
+                      setTaskPage(1);
+                    }
+                  }}
+                />
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
@@ -692,11 +1017,16 @@ export default function ProjectDetailPage() {
                         <th className="px-6 py-3">Assignee</th>
                         <th className="px-6 py-3">Priority</th>
                         <th className="px-6 py-3">Due</th>
-                        <th className="px-6 py-3">Status</th>
+                        <th className="px-6 py-3">
+                          <span className="inline-flex items-center gap-1">
+                            Status
+                            <InfoTip termId="Definition-of-Done guard" />
+                          </span>
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-sm">
-                      {tasks.map((task) => {
+                      {tasks.map((task, index) => {
                         const canUpdateStatus =
                           isAdminOrManager ||
                           (user?.role === 'developer' &&
@@ -705,8 +1035,10 @@ export default function ProjectDetailPage() {
                           <tr key={task._id} className="hover:bg-slate-50/70">
                             <td className="px-6 py-3.5">
                               <div className="font-medium text-slate-900 flex items-center gap-2">
-                                <TicketKeyBadge ticketKey={task.ticketKey} />
-                                <span>{task.title}</span>
+                                <span data-tour="project-ticket-key">
+                                  <TicketKeyBadge ticketKey={task.ticketKey} />
+                                </span>
+                                <button type="button" onClick={() => { setCriteriaTask(task); setCriteriaError(''); }} className="text-left hover:text-indigo-700">{task.title}</button>
                                 {task.isBlocked ? (
                                   <BlockedBadge reason={task.blockedReason} />
                                 ) : task.isStalled ? (
@@ -724,6 +1056,12 @@ export default function ProjectDetailPage() {
                                   {task.description}
                                 </p>
                               )}
+                              {task.criteriaProgress?.total > 0 && (
+                                <p className="text-[11px] text-slate-500 mt-1">
+                                  Acceptance criteria: {task.criteriaProgress.completed}/{task.criteriaProgress.total}
+                                  <InfoTip termId="Acceptance criteria" />
+                                </p>
+                              )}
                             </td>
                             <td className="px-6 py-3.5 text-xs text-slate-700">
                               {task.assignedTo?.name || 'Unassigned'}
@@ -737,6 +1075,7 @@ export default function ProjectDetailPage() {
                             <td className="px-6 py-3.5">
                               {canUpdateStatus ? (
                                 <select
+                                  data-tour="project-task-status"
                                   value={task.status}
                                   disabled={busyId === task._id}
                                   onChange={(e) =>
@@ -753,18 +1092,32 @@ export default function ProjectDetailPage() {
                               ) : (
                                 <StatusBadge status={task.status} />
                               )}
-                              {(task.isBlocked || task.status !== 'done') && (isAdminOrManager || (user?.role === 'developer' && idMatches(task.assignedTo, user._id))) && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setBlockReason(task.blockedReason || '');
-                                    setBlockTarget(task);
-                                  }}
-                                  className="ml-2 px-2 py-1 rounded-lg border border-slate-200 text-[11px] text-slate-600"
-                                >
-                                  {task.isBlocked ? 'Unblock' : 'Flag Blocker'}
-                                </button>
-                              )}
+                              {(task.isBlocked || task.status !== 'done') &&
+                                (isAdminOrManager || (user?.role === 'developer' && idMatches(task.assignedTo, user._id))) && (
+                                  <span className="ml-2 inline-flex items-center gap-1">
+                                    <button
+                                      data-tour="project-flag-blocker"
+                                      type="button"
+                                      onClick={() => {
+                                        setBlockReason(task.blockedReason || '');
+                                        setBlockTarget(task);
+                                      }}
+                                      className="px-2 py-1 rounded-lg border border-slate-200 text-[11px] text-slate-600"
+                                    >
+                                      {task.isBlocked ? 'Unblock' : 'Flag Blocker'}
+                                    </button>
+                                    {!task.isBlocked && (
+                                      <InfoTip
+                                        termId="Flag blocker"
+                                        showHint={index === tasks.findIndex((item) =>
+                                          !item.isBlocked &&
+                                          item.status !== 'done' &&
+                                          (isAdminOrManager || (user?.role === 'developer' && idMatches(item.assignedTo, user._id)))
+                                        )}
+                                      />
+                                    )}
+                                  </span>
+                                )}
                             </td>
                           </tr>
                         );
@@ -773,6 +1126,7 @@ export default function ProjectDetailPage() {
                   </table>
                 </div>
               )}
+              <PaginationControls page={taskPage} total={taskTotal} onChange={setTaskPage} />
             </section>
           )}
 
@@ -781,7 +1135,7 @@ export default function ProjectDetailPage() {
             <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
               <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                 <h3 className="text-base font-semibold text-slate-900">
-                  Bugs & Regressions ({bugs.length})
+                  Bugs & Regressions ({bugTotal})
                 </h3>
                 <button
                   type="button"
@@ -795,10 +1149,41 @@ export default function ProjectDetailPage() {
                   <span>Report Bug</span>
                 </button>
               </div>
-              {bugs.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500">
-                  No bugs reported on this project.
+              <div className="p-4 border-b border-slate-200 bg-slate-50/60 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  <input type="search" aria-label="Search bugs" maxLength={100} value={bugSearchDraft} onChange={(event) => setBugSearchDraft(event.target.value)} placeholder="Search title or ticket key..." className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm" />
+                  <select aria-label="Filter bugs by status" value={bugFilters.status} onChange={(event) => { setBugFilters((prev) => ({ ...prev, status: event.target.value })); setBugPage(1); }} className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm">
+                    <option value="">All statuses</option>
+                    {['open', 'in_progress', 'resolved', 'closed', 'reopened'].map((status) => <option key={status} value={status}>{status.replace(/_/g, ' ')}</option>)}
+                  </select>
+                  <select aria-label="Filter bugs by severity" value={bugFilters.severity} onChange={(event) => { setBugFilters((prev) => ({ ...prev, severity: event.target.value })); setBugPage(1); }} className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm">
+                    <option value="">All severities</option>
+                    {['low', 'medium', 'high', 'critical'].map((severity) => <option key={severity} value={severity}>{severity}</option>)}
+                  </select>
+                  <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm text-slate-700">
+                    <input type="checkbox" checked={bugFilters.reopenedOnly} onChange={(event) => { setBugFilters((prev) => ({ ...prev, reopenedOnly: event.target.checked })); setBugPage(1); }} />
+                    Reopened only
+                  </label>
                 </div>
+                <div className="flex items-center justify-between text-xs text-slate-600">
+                  <span>{bugsLoading ? 'Loading…' : `${bugTotal} result${bugTotal === 1 ? '' : 's'}`}</span>
+                  <button type="button" onClick={() => { setBugSearchDraft(''); setBugFilters({ q: '', status: '', severity: '', reopenedOnly: false }); setBugPage(1); }} className="text-indigo-700 font-semibold">Clear</button>
+                </div>
+              </div>
+              {bugsLoading ? (
+                <div className="p-8 text-center text-sm text-slate-500">Loading bugs...</div>
+              ) : bugs.length === 0 ? (
+                <EmptyState
+                  message="No bugs match these filters."
+                  primaryAction={{
+                    label: 'Clear filters',
+                    onClick: () => {
+                      setBugSearchDraft('');
+                      setBugFilters({ q: '', status: '', severity: '', reopenedOnly: false });
+                      setBugPage(1);
+                    }
+                  }}
+                />
               ) : (
                 <div className="divide-y divide-slate-200">
                   {bugs.map((bug) => {
@@ -815,14 +1200,19 @@ export default function ProjectDetailPage() {
                       >
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <TicketKeyBadge ticketKey={bug.ticketKey} />
+                            <span data-tour="project-ticket-key">
+                              <TicketKeyBadge ticketKey={bug.ticketKey} />
+                            </span>
                             <PriorityBadge severity={bug.severity} />
                             <StatusBadge status={bug.status} />
                             {bug.reopenCount > 0 && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-orange-100 text-orange-800 border border-orange-200">
-                                <RotateCcw className="w-3 h-3" />
-                                Reopened ×{bug.reopenCount}
-                              </span>
+                              <>
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-orange-100 text-orange-800 border border-orange-200">
+                                  <RotateCcw className="w-3 h-3" />
+                                  Reopened ×{bug.reopenCount}
+                                </span>
+                                <InfoTip termId="Reopen count" />
+                              </>
                             )}
                           </div>
                           <p className="font-medium text-sm text-slate-900">{bug.title}</p>
@@ -856,17 +1246,20 @@ export default function ProjectDetailPage() {
                             </select>
                           )}
                           {canReopen && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setModalError('');
-                                setReopenReason('');
-                                setReopenTarget(bug);
-                              }}
-                              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-orange-50 text-orange-700 border border-orange-200 hover:bg-orange-100 cursor-pointer"
-                            >
-                              Reopen Bug
-                            </button>
+                            <span className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setModalError('');
+                                  setReopenReason('');
+                                  setReopenTarget(bug);
+                                }}
+                                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-orange-50 text-orange-700 border border-orange-200 hover:bg-orange-100 cursor-pointer"
+                              >
+                                Reopen Bug
+                              </button>
+                              <InfoTip termId="Reopen bug" showHint />
+                            </span>
                           )}
                         </div>
                       </div>
@@ -874,6 +1267,7 @@ export default function ProjectDetailPage() {
                   })}
                 </div>
               )}
+              <PaginationControls page={bugPage} total={bugTotal} onChange={setBugPage} />
             </section>
           )}
 
@@ -904,9 +1298,7 @@ export default function ProjectDetailPage() {
                 </button>
               </div>
               {reviews.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500">
-                  No code reviews submitted for this project yet.
-                </div>
+                <EmptyState message="No code reviews have been submitted for this project yet." />
               ) : (
                 <div className="divide-y divide-slate-200">
                   {reviews.map((review) => {
@@ -926,9 +1318,12 @@ export default function ProjectDetailPage() {
                             <StatusBadge status={review.status} />
                             {review.turnaroundHours !== null &&
                               review.turnaroundHours !== undefined && (
+                              <span className="inline-flex items-center gap-1">
                                 <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">
                                   Turnaround: {review.turnaroundHours}h
                                 </span>
+                                <InfoTip termId="Review turnaround" />
+                              </span>
                               )}
                           </div>
                           <p className="font-medium text-sm text-slate-900">
@@ -1021,9 +1416,16 @@ export default function ProjectDetailPage() {
                 )}
               </div>
               {releases.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500">
-                  No releases planned for this project yet.
-                </div>
+                <EmptyState
+                  message={isAdminOrManager ? 'No releases are planned for this project yet.' : 'The project team has not planned a release yet.'}
+                  primaryAction={isAdminOrManager ? {
+                    label: 'Create release',
+                    onClick: () => {
+                      setModalError('');
+                      setReleaseModalOpen(true);
+                    }
+                  } : undefined}
+                />
               ) : (
                 <div className="divide-y divide-slate-200">
                   {releases.map((rel) => {
@@ -1082,7 +1484,10 @@ export default function ProjectDetailPage() {
 
                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
                           <div>
-                            <span className="text-slate-500 block">Readiness</span>
+                            <span className="inline-flex items-center gap-1 text-slate-500">
+                              Readiness
+                              <InfoTip termId="Release readiness" />
+                            </span>
                             <span
                               className={`inline-flex items-center gap-1 font-semibold mt-0.5 ${
                                 snap.isReady ? 'text-emerald-700' : 'text-amber-700'
@@ -1137,9 +1542,7 @@ export default function ProjectDetailPage() {
                   </h3>
                 </div>
                 {logs.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-slate-500">
-                    No activity recorded yet.
-                  </div>
+                  <EmptyState message="No project activity has been recorded yet." />
                 ) : (
                   <div className="divide-y divide-slate-100 max-h-[520px] overflow-y-auto">
                     {logs.map((entry) => (
@@ -1206,17 +1609,13 @@ export default function ProjectDetailPage() {
 
                 <div className="flex-1 p-6 space-y-3 max-h-[340px] overflow-y-auto">
                   {!selectedCommentEntityId ? (
-                    <p className="text-sm text-slate-500 text-center py-6">
-                      Select a task, bug, or release to view comments.
-                    </p>
+                    <EmptyState message="Select a task, bug, or release to view its comments." />
                   ) : commentsLoading ? (
                     <p className="text-sm text-slate-500 text-center py-6">
                       Loading comments...
                     </p>
                   ) : comments.length === 0 ? (
-                    <p className="text-sm text-slate-500 text-center py-6">
-                      No comments yet on this item.
-                    </p>
+                    <EmptyState message="No comments yet on this item. Start the discussion with a comment below." />
                   ) : (
                     comments.map((c) => (
                       <div
@@ -1373,6 +1772,20 @@ export default function ProjectDetailPage() {
               />
             </div>
           </div>
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1">
+              Acceptance Criteria (one per line, up to 20)
+            </label>
+            <textarea
+              rows={3}
+              maxLength={6000}
+              value={taskForm.acceptanceCriteriaText}
+              onChange={(e) => setTaskForm((p) => ({ ...p, acceptanceCriteriaText: e.target.value }))}
+              placeholder="Each line becomes a checklist item"
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+            />
+            <p className="mt-1 text-xs text-slate-500">Each item can contain up to 300 characters.</p>
+          </div>
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -1457,7 +1870,7 @@ export default function ProjectDetailPage() {
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
               >
                 <option value="">None</option>
-                {tasks.map((t) => (
+                {taskOptions.map((t) => (
                   <option key={t._id} value={t._id}>
                     {t.ticketKey ? `${t.ticketKey} — ` : ''}{t.title}
                   </option>
@@ -1568,7 +1981,7 @@ export default function ProjectDetailPage() {
               onChange={(e) => setReviewForm((p) => ({ ...p, taskId: e.target.value }))}
               className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
             >
-              {tasks.map((t) => (
+              {taskOptions.map((t) => (
                 <option key={t._id} value={t._id}>
                   {t.title}
                 </option>
@@ -1871,6 +2284,111 @@ export default function ProjectDetailPage() {
             {blockTarget?.isBlocked ? 'Unblock' : 'Flag Blocker'}
           </button>
         </div>
+      </Modal>
+      <Modal
+        isOpen={Boolean(criteriaTask)}
+        onClose={() => {
+          setCriteriaTask(null);
+          setCriteriaError('');
+          setEditingCriterionId('');
+        }}
+        title={`${criteriaTask?.ticketKey ? `${criteriaTask.ticketKey} — ` : ''}${criteriaTask?.title || 'Task details'}`}
+      >
+        {criteriaError && (
+          <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-sm">
+            {criteriaError}
+          </div>
+        )}
+        {criteriaTask && (
+          <div className="space-y-5">
+            {criteriaTask.description && (
+              <p className="text-sm text-slate-600 whitespace-pre-wrap">{criteriaTask.description}</p>
+            )}
+            {(() => {
+              const criteria = criteriaTask.acceptanceCriteria || [];
+              const completedCount = criteria.filter((criterion) => criterion.completed).length;
+              const canToggle = isAdminOrManager ||
+                (user?.role === 'developer' && idMatches(criteriaTask.assignedTo, user._id));
+              return (
+                <section>
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-1">
+                      <h4 className="text-sm font-semibold text-slate-900">Acceptance criteria</h4>
+                      <InfoTip termId="Acceptance criteria" />
+                    </div>
+                    <span className="text-xs text-slate-500">{completedCount}/{criteria.length} complete</span>
+                  </div>
+                  <div
+                    className="w-full h-2 rounded-full bg-slate-100 overflow-hidden mb-4"
+                    role="progressbar"
+                    aria-label="Acceptance criteria progress"
+                    aria-valuemin={0}
+                    aria-valuemax={criteria.length}
+                    aria-valuenow={completedCount}
+                  >
+                    <div className="h-full bg-emerald-500 transition-all" style={{ width: `${criteria.length ? (completedCount / criteria.length) * 100 : 0}%` }} />
+                  </div>
+                  {criteria.length === 0 ? (
+                    <p className="text-sm text-slate-500">No acceptance criteria have been added.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {criteria.map((criterion) => (
+                        <li key={criterion._id} className="flex items-start gap-2 rounded-lg border border-slate-200 p-3">
+                          <input
+                            type="checkbox"
+                            aria-label={`Complete criterion: ${criterion.text}`}
+                            checked={Boolean(criterion.completed)}
+                            disabled={!canToggle || criteriaBusyId === criterion._id}
+                            onChange={(event) => handleUpdateCriterion(criterion._id, { completed: event.target.checked })}
+                            className="mt-1"
+                          />
+                          {editingCriterionId === criterion._id ? (
+                            <div className="flex-1 flex flex-wrap gap-2">
+                              <input
+                                type="text"
+                                maxLength={300}
+                                value={editingCriterionText}
+                                onChange={(event) => setEditingCriterionText(event.target.value)}
+                                className="flex-1 min-w-40 px-2 py-1 rounded border border-slate-300 text-sm"
+                              />
+                              <button type="button" disabled={criteriaBusyId === criterion._id || !editingCriterionText.trim()} onClick={() => handleUpdateCriterion(criterion._id, { text: editingCriterionText.trim() })} className="text-xs font-semibold text-indigo-700">Save</button>
+                              <button type="button" onClick={() => setEditingCriterionId('')} className="text-xs text-slate-500">Cancel</button>
+                            </div>
+                          ) : (
+                            <span className={`flex-1 text-sm ${criterion.completed ? 'text-slate-500 line-through' : 'text-slate-800'}`}>{criterion.text}</span>
+                          )}
+                          {isAdminOrManager && editingCriterionId !== criterion._id && (
+                            <div className="flex gap-2">
+                              <button type="button" onClick={() => { setEditingCriterionId(criterion._id); setEditingCriterionText(criterion.text); }} className="text-xs font-medium text-indigo-700">Edit</button>
+                              <button type="button" disabled={criteriaBusyId === criterion._id} onClick={() => handleDeleteCriterion(criterion._id)} className="text-xs font-medium text-rose-700">Remove</button>
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {isAdminOrManager && criteria.length < 20 && (
+                    <form onSubmit={handleAddCriterion} className="mt-4 flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        minLength={1}
+                        maxLength={300}
+                        value={criterionDraft}
+                        onChange={(event) => setCriterionDraft(event.target.value)}
+                        placeholder="Add an acceptance criterion"
+                        className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                      />
+                      <button type="submit" disabled={criteriaBusyId === 'new' || !criterionDraft.trim()} className="px-3 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold disabled:opacity-50">
+                        Add
+                      </button>
+                    </form>
+                  )}
+                </section>
+              );
+            })()}
+          </div>
+        )}
       </Modal>
     </Layout>
   );

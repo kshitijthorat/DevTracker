@@ -8,6 +8,7 @@
     "dev": "nodemon server.js",
     "seed": "node seed/seed.js",
     "migrate:phase8": "node migrations/phase8-backfill.js",
+    "migrate:phase9": "node migrations/phase9-backfill.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

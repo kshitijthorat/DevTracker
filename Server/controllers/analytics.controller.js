@@ -7,14 +7,17 @@ function forwardAsyncErrors(handler) {
 }
 
 const getDashboard = forwardAsyncErrors(async (req, res) => {
-  const analytics = await analyticsService.getDashboardAnalytics(req.user);
+  const analytics = await analyticsService.getDashboardAnalytics(req.user, {
+    range: req.query.range || '90d'
+  });
   return res.status(200).json({ success: true, ...analytics });
 });
 
 const getProjectAnalytics = forwardAsyncErrors(async (req, res) => {
   const analytics = await analyticsService.getProjectAnalytics(
     req.params.projectId,
-    req.user
+    req.user,
+    { range: req.query.range || '90d' }
   );
   return res.status(200).json({ success: true, ...analytics });
 });

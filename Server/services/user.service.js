@@ -7,9 +7,12 @@ function httpError(statusCode, message) {
   return error;
 }
 
-function sanitizeUser(user) {
+function sanitizeUser(user, includeOnboarding = false) {
   const sanitizedUser = user.toObject();
   delete sanitizedUser.passwordHash;
+  if (!includeOnboarding) {
+    delete sanitizedUser.onboarding;
+  }
   return sanitizedUser;
 }
 
@@ -120,10 +123,68 @@ async function updateUserStatus(id, isActive, currentAdminId) {
   return sanitizeUser(user);
 }
 
+async function updateMyOnboarding(userId, changes) {
+  const updates = [];
+  const preferences = {};
+
+  if (changes.resetTours === true) {
+    preferences['onboarding.toursCompleted'] = [];
+    preferences['onboarding.toursDismissed'] = [];
+  } else {
+    if (changes.completeTour) {
+      updates.push({
+        $addToSet: { 'onboarding.toursCompleted': changes.completeTour },
+        $pull: { 'onboarding.toursDismissed': changes.completeTour }
+      });
+    }
+    if (changes.dismissTour) {
+      updates.push({
+        $addToSet: { 'onboarding.toursDismissed': changes.dismissTour },
+        $pull: { 'onboarding.toursCompleted': changes.dismissTour }
+      });
+    }
+  }
+
+  if (typeof changes.checklistDismissed === 'boolean') {
+    preferences['onboarding.checklistDismissed'] = changes.checklistDismissed;
+  }
+  if (typeof changes.helpHintsEnabled === 'boolean') {
+    preferences['onboarding.helpHintsEnabled'] = changes.helpHintsEnabled;
+  }
+
+  if (Object.keys(preferences).length) {
+    if (updates.length) {
+      updates[0].$set = preferences;
+    } else {
+      updates.push({ $set: preferences });
+    }
+  }
+  if (!updates.length) {
+    const user = await User.findById(userId);
+    if (!user) {
+      throw httpError(404, 'User not found');
+    }
+    return sanitizeUser(user, true);
+  }
+
+  let user;
+  for (const update of updates) {
+    user = await User.findByIdAndUpdate(userId, update, {
+      new: true,
+      runValidators: true
+    });
+    if (!user) {
+      throw httpError(404, 'User not found');
+    }
+  }
+  return sanitizeUser(user, true);
+}
+
 module.exports = {
   getAllUsers,
   getUserById,
   createUser,
   updateUser,
-  updateUserStatus
+  updateUserStatus,
+  updateMyOnboarding
 };

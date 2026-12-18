@@ -145,7 +145,7 @@ Run live browser workflows across authentication, Admin controls, route guards, 
 
 ### What I Reviewed
 
-- Exact `Server/` versus `client/` casing, all eight Mongoose schemas, backend/frontend package manifests, REST route modules, project access rules, and the production DHS/workload implementation.
+- Exact `Server/` versus `client/` casing, the Mongoose schemas, backend/frontend package manifests, REST route modules, project access rules, and the production DHS/workload implementation.
 - Current seed target database configuration before executing its explicitly destructive reset.
 
 ### What I Tested
@@ -158,7 +158,7 @@ Run live browser workflows across authentication, Admin controls, route guards, 
 ### What I Corrected or Learned
 
 - Public Admin signup remains intentionally unavailable; test/admin data is provisioned through a trusted setup path.
-- The seed command is explicitly destructive for its eight application collections, so it refuses `NODE_ENV=production` and must target a disposable development database.
+- The seed command is explicitly destructive for its nine application collections, so it refuses `NODE_ENV=production` and must target a disposable development database.
 - Seeded overdue dates are generated relative to the run date, and project health bands are reported using the same analytics service used by the application.
 
 ## Cycle 6 — Phase 8 Ticket, Blocker, DoD, Impact, and Aging Controls
@@ -199,3 +199,32 @@ Add human-readable shared task/bug ticket keys, task blocker/stall metadata, Def
 - Mongoose 9 migration update syntax required plain per-document saves rather than an unsupported update pipeline array.
 - Project ticket counters must be incremented atomically and key changes rejected after ticket creation; backfill and seed assign task/bug keys through the same counter helper.
 - My Impact and review/bug/workload privacy depend on server-side role and resource checks rather than frontend filtering.
+
+## Cycle 7 — Phase 9 Flow, Criteria, Search, and Notifications
+
+### Task Given to Code0
+
+Add team/project flow metrics from task timestamps, atomic acceptance criteria with DoD blockers, safe task/bug filtering and pagination, and recipient-scoped in-app notifications. Preserve the existing DHS formula, RBAC, and shared task-status transition service.
+
+### Files Generated / Modified
+
+- `Server/models/Task.js`, `Server/models/Notification.js`, Phase 9 migration, seed, and package scripts
+- Analytics, task, bug, review, comment, project, and notification services/controllers/routes/validators
+- `client/src/pages/AnalyticsPage.jsx`, `ProjectDetailPage.jsx`, `NotificationsPage.jsx`, shared notification bell/layout, and notification URL utilities
+- `README.md` and `CODE0_USAGE.md`
+
+### What I Tested
+
+- `npm run migrate:phase9` ran twice; after the earlier backfill, both runs modified zero documents. `npm run seed` recreated all nine collections and preserved FINPAY Healthy (100), HLTH Moderate Risk (69), and CORE At Risk (55).
+- Flow values matched hand calculations for a small known set; insufficient-data behavior, first-start timestamp retention, and project-role scoping were checked.
+- Acceptance-criteria concurrency, RBAC, 20-item cap, task update restriction, DoD blocker, safe search edge cases, combined filters, pagination totals, and CORS header exposure were checked.
+- Live notification checks confirmed one recipient notification on task reassignment, actor exclusion, foreign notification IDs returning `404`, mark-all-read, and a forced notification-write failure being caught without blocking the caller.
+- CORS exposed `X-Total-Count`; 125 unread-count polls succeeded. Browser checks covered the analytics flow panel, project workspace search persistence, notification dropdown/navigation, and `/notifications`; visibility simulation confirmed polling starts when visible and stops when hidden.
+- Project deletion verification confirmed removal of tasks, bugs, reviews, releases, comments, activity logs, notifications, and the project record.
+- Client production build and lint completed. The build retains the existing large-chunk warning; lint reports AuthContext warnings and ProjectDetailPage hook warnings, including the URL-state synchronization effect.
+
+### What I Corrected or Learned
+
+- Project deletion previously removed only tasks and the project, leaving other project-scoped records orphaned. The project service now deletes all associated resource collections together.
+- The event recipient matrix has no client-facing event, so the seed includes demo notifications for Admin, Manager, and Developer roles; Clients still receive the shared bell and scoped notification page.
+- There is no configured backend test suite; `npm test` remains a placeholder command.

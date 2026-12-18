@@ -1,3 +1,5 @@
+import InfoTip from '../../onboarding/InfoTip';
+
 const ROLE_STYLES = {
   admin: 'bg-purple-100 text-purple-800 border-purple-200',
   manager: 'bg-indigo-100 text-indigo-800 border-indigo-200',
@@ -58,7 +60,6 @@ function Pill({ value, styleMap, label, className = '' }) {
     </span>
   );
 }
-
 export function RoleBadge({ role, className = '' }) {
   return <Pill value={role} styleMap={ROLE_STYLES} className={className} />;
 }
@@ -74,22 +75,27 @@ export function PriorityBadge({ priority, severity, className = '' }) {
 
 export function BlockedBadge({ reason }) {
   return (
-    <span
-      title={reason || 'Task is blocked'}
-      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-800 border border-rose-200"
-    >
-      Blocked
+    <span className="inline-flex items-center gap-1">
+      <span
+        title={reason || 'Task is blocked'}
+        className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-800 border border-rose-200"
+      >
+        Blocked
+      </span>
+      <InfoTip termId="Blocked" />
     </span>
   );
 }
-
 export function StalledBadge({ hours }) {
   return (
-    <span
-      title={`${hours || 0}h since status changed`}
-      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-200"
-    >
-      Stalled &gt;48h
+    <span className="inline-flex items-center gap-1">
+      <span
+        title={`${hours || 0}h since status changed`}
+        className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-200"
+      >
+        Stalled &gt;48h
+      </span>
+      <InfoTip termId="Stalled" />
     </span>
   );
 }

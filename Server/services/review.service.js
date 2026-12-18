@@ -4,6 +4,7 @@ const Project = require('../models/Project');
 const Task = require('../models/Task');
 const { canUserAccessProject } = require('../middleware/projectAccess.middleware');
 const { logActivity } = require('./activityLog.service');
+const { notify } = require('./notification.service');
 const taskService = require('./task.service');
 
 const reviewStatuses = ['pending', 'changes_requested', 'approved'];
@@ -101,6 +102,16 @@ async function createReview(data, currentUser) {
     entityId: review._id,
     metadata: { taskId: task._id, reviewerId: data.reviewerId }
   });
+  notify({
+    recipientIds: [data.reviewerId],
+    actorId: currentUser._id,
+    type: 'review_requested',
+    message: `Code review requested for ${task.ticketKey || task.title}.`,
+    entityType: 'review',
+    entityId: review._id,
+    projectId: project._id,
+    ticketKey: task.ticketKey
+  });
   return review.populate(reviewPopulate);
 }
 
@@ -174,6 +185,15 @@ async function submitReviewDecision(reviewId, { status, reviewNotes }, currentUs
     entityId: review._id,
     metadata: { status }
   });
+  notify({
+    recipientIds: [review.requestedBy],
+    actorId: currentUser._id,
+    type: status === 'approved' ? 'review_approved' : 'review_changes_requested',
+    message: `Your code review was ${status === 'approved' ? 'approved' : 'returned with requested changes'}.`,
+    entityType: 'review',
+    entityId: review._id,
+    projectId: project._id
+  });
   let autoSync = { completed: false, reasons: [] };
   if (status === 'approved' && review.taskId) {
     try {
@@ -188,7 +208,8 @@ async function submitReviewDecision(reviewId, { status, reviewNotes }, currentUs
         const evaluation = await taskService.evaluateTaskCompletion(task._id);
         if (evaluation.canComplete) {
           await taskService.transitionTaskStatus(task._id, 'done', currentUser, {
-            skipAuthorization: true
+            skipAuthorization: true,
+            autoCompleted: true
           });
           await logActivity({
             projectId: project._id,

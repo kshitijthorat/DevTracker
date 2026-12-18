@@ -75,7 +75,20 @@ const getBugsValidator = [
   query('reopenedOnly')
     .optional()
     .isIn(['true', 'false'])
-    .withMessage('reopenedOnly must be true or false')
+    .withMessage('reopenedOnly must be true or false'),
+  query('q')
+    .optional()
+    .isString()
+    .isLength({ max: 100 })
+    .withMessage('Search query must be at most 100 characters'),
+  query('page')
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage('Page must be a positive integer'),
+  query('limit')
+    .optional()
+    .isInt({ min: 1, max: 100 })
+    .withMessage('Limit must be between 1 and 100')
 ];
 
 module.exports = {

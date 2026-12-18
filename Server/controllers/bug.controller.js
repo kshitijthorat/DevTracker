@@ -7,12 +7,16 @@ function forwardAsyncErrors(handler) {
 }
 
 const getBugs = forwardAsyncErrors(async (req, res) => {
-  const bugs = await bugService.getBugs(req.user, {
+  const { bugs, total } = await bugService.getBugs(req.user, {
     projectId: req.query.projectId,
     status: req.query.status,
     severity: req.query.severity,
-    reopenedOnly: req.query.reopenedOnly
+    reopenedOnly: req.query.reopenedOnly,
+    q: req.query.q,
+    page: req.query.page,
+    limit: req.query.limit
   });
+  res.setHeader('X-Total-Count', String(total));
   return res.status(200).json({ success: true, count: bugs.length, bugs });
 });
 
