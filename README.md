@@ -8,6 +8,7 @@ The platform is designed to help teams understand delivery health and surface ri
 
 - [Tech stack](#tech-stack)
 - [Project structure](#folder-structure)
+- [Architecture overview](#architecture-overview)
 - [Completed phases](#completed-phases)
 - [CodeZero contributions](#codezero-contributions)
 - [Setup and demo data](#setup)
@@ -62,6 +63,35 @@ DevTracker/
 │   └── package.json
 ├── CODE0_USAGE.md
 └── README.md
+```
+
+## Architecture Overview
+
+This diagram shows the request flow in local development. The Vite server serves the React client and proxies `/api` requests to Express. The production web-server or hosting configuration is deployment-specific.
+
+```mermaid
+flowchart LR
+    Browser[Browser] --> UI[React 19 client]
+    UI --> Router[React Router<br/>public and protected routes]
+    UI --> Auth[AuthContext<br/>session restore and role redirects]
+    UI --> Axios[Axios client<br/>/api, cookie credentials, optional Bearer token]
+    Auth --> Axios
+
+    Axios --> Vite[Vite dev server<br/>client assets and /api proxy]
+    Vite --> Express[Express API<br/>server.js connects DB, then loads app.js]
+    Express --> Global[Global middleware<br/>Helmet, CORS, JSON parsing,<br/>body sanitization, cookies, logging]
+    Global --> Routes[REST route modules]
+    Routes --> Access[Route checks as required<br/>JWT, role and project access,<br/>validation, write limits]
+    Access --> Handlers[Controllers and services<br/>business workflows and analytics]
+    Handlers --> Models[Mongoose models]
+    Models --> Mongo[(MongoDB)]
+
+    Handlers -. failures .-> Errors[404 and centralized error handlers]
+    Errors -. JSON error response .-> Axios
+    Mongo --> Models
+    Models --> Handlers
+    Handlers --> Express
+    Express --> Vite --> Axios
 ```
 
 ## Completed Phases
@@ -276,6 +306,8 @@ Flow metrics are team/project-level and use task timestamps only; no individual 
 ## REST API Reference
 
 All routes are mounted under `/api`. Unless marked public, endpoints require a valid authenticated session (JWT cookie or Bearer token); resource endpoints also enforce project-level access.
+
+It is generally safe to document endpoint paths, methods, inputs, and access requirements in a README. Treat this README as public: never include `.env` values, live or reusable passwords, JWTs, session cookies, private production hostnames, or real customer/user data. Public seed credentials are appropriate only for disposable demo accounts and must never be valid in production. Endpoint visibility is not access control; authorization and validation must remain enforced by the server. This reference documents the API surface without publishing live credentials.
 
 | Method | Endpoint | Access | Purpose |
 |---|---|---|---|
