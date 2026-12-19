@@ -15,6 +15,7 @@ The platform is designed to help teams understand delivery health and surface ri
 - [Delivery Health Score and flow metrics](#delivery-health-score-and-workload)
 - [REST API reference](#rest-api-reference)
 - [Landing page](#landing-page)
+- [Screenshots](#screenshots)
 - [Onboarding and Help](#onboarding-and-help)
 - [Verification summary](#end-to-end-verification-summary)
 - [Known limitations](#known-limitations-and-security-trade-offs)
@@ -51,6 +52,7 @@ DevTracker/
 │   └── package.json
 ├── client/
 │   ├── public/
+│   │   └── screenshots/  # README feature-gallery images
 │   ├── src/
 │   │   ├── api/
 │   │   ├── components/
@@ -99,6 +101,40 @@ The landing page uses the existing frontend packages:
 - `lenis` provides landing-only smooth scrolling and is synchronized with the GSAP ticker.
 
 The page honors the system reduced-motion preference: smooth scrolling, pinned and scrubbed scroll effects, and decorative motion are disabled, while the same story and previews remain visible in static form. The pinned story is only enabled on viewports at least 1024px wide when reduced motion is not requested.
+
+## Screenshots
+
+The following screenshots show the public site and role-based workspaces using the local seeded demo data. The data is illustrative and changes when the seed data or application state changes. Images are stored in `client/public/screenshots/`.
+
+### Public experience and authentication
+
+| Landing page | Delivery Health Score explainer |
+|---|---|
+| <img src="client/public/screenshots/landing.jpg" alt="DevTrack landing page hero and sample workspace preview" width="460"> | <img src="client/public/screenshots/health-score-explainer.jpg" alt="Interactive Delivery Health Score formula, sliders, and gauge" width="460"> |
+
+| Login | Registration |
+|---|---|
+| <img src="client/public/screenshots/login.jpg" alt="DevTrack Login page" width="460"> | <img src="client/public/screenshots/register.jpg" alt="DevTrack Registration page" width="460"> |
+
+### Role dashboards
+
+| Manager workspace | Developer workbench |
+|---|---|
+| <img src="client/public/screenshots/manager-dashboard.jpg" alt="Manager workspace with needs-attention and review-queue panels" width="460"> | <img src="client/public/screenshots/developer-dashboard.jpg" alt="Developer workbench with private My Impact summary and assigned tasks" width="460"> |
+
+| Client portal | Admin console |
+|---|---|
+| <img src="client/public/screenshots/client-dashboard.jpg" alt="Client portal with sponsored project, release readiness, and issues" width="460"> | <img src="client/public/screenshots/admin-dashboard.jpg" alt="Admin console with user management and project overview" width="460"> |
+
+### Project delivery and analytics
+
+| Project workspace | Delivery analytics |
+|---|---|
+| <img src="client/public/screenshots/project-workspace.jpg" alt="Project workspace with task filters, ticket keys, statuses, and workflow tabs" width="460"> | <img src="client/public/screenshots/delivery-analytics.jpg" alt="Delivery analytics with DHS, flow metrics, charts, and review aging" width="460"> |
+
+| In-app notifications |
+|---|
+| <img src="client/public/screenshots/notifications.jpg" alt="Recipient-scoped in-app notifications" width="460"> |
 
 ## Setup
 
